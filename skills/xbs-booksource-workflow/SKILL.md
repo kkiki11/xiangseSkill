@@ -104,7 +104,7 @@ Field-rule form by data shape (violating this is the top cause of app-side nil):
 | Field target | Use | Never use |
 |---|---|---|
 | HTML text (content/desc/bookName/author) | plain XPath node-set + predicate cleanup | pipes, bare `@js:`, XPath string functions |
-| HTML attribute (url/detailUrl/cover) | `//@href`, `//img/@src` | `@href` without `//` |
+| HTML attribute (url/detailUrl/cover) | `//@href`, `//img/@src` | `@href` without `//`, and **never** `./` / `.//` — the App's TFHpple shifts context on relative prefixes and the field disappears entirely (see [references/app-acceptance-pitfalls.md](references/app-acceptance-pitfalls.md) §4.10) |
 | JSON structural (cover/cat/wordCount/status) | plain JSONPath `$.data.x` | pipes |
 | JSON text (name/author/desc/content) | bare `@js:` reading `result.x` | pipes |
 | Media address (audio/video/comic) | action-level `JSParser` with `responseFormatType: ""` | `\|\|@js:` inside the content field |
