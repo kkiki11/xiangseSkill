@@ -221,7 +221,9 @@ python3 tools/scripts/xbs_tool.py probe-search \
 
 报告字段：`summary.overlapRatio`（A/B 书名 Jaccard 重合度）、`summary.sameLengthAcrossAll`、`probes.*.fieldHits`。
 
-**注意**：站点本身是弱匹配（如书旗搜「都市」返回不相关书）**不会**被判为假搜索——A/B 条数不同、书名集合不同即通过；只有「三次条数完全相同」或「随机词被回显」才判 error。
+**注意**：站点本身是弱匹配（如书旗搜「都市」返回不相关书）**不会**被判为假搜索——A/B 条数不同、书名集合不同即通过。
+「三次条数相同但书名不同」判 `fallback_same_length`（warning，站点回退热门榜），「URL 完全相同」或「关键词没进请求」才判 `static_response`（error）。
+实测书旗：搜「都市」→ 9 条、搜「修真门派丹药」→ 10 条、随机词 → 10 条，条数接近但书名集合不同 → 判 `fallback_same_length`，不是假搜索。
 
 ### 7.2 列表子字段逐项命中表（`field_hits`）
 

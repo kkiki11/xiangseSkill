@@ -73,11 +73,16 @@ async function runSearchProbe(input) {
 
   const list = step.parseResult?.list || [];
   const names = normalizeNameSet(list);
-  const requestUrl = String(step.requestDebug?.request?.url || "").trim();
+  const request = step.requestDebug?.request || {};
+  const requestUrl = String(request.url || "").trim();
   const responseUrl = String(step.requestDebug?.responseUrl || "").trim();
+  const method = String(request.method || "GET").toUpperCase();
+  const httpParams = request.httpParams || {};
 
   return {
     keyword,
+    method,
+    httpParams,
     httpStatus: step.requestDebug?.status ?? null,
     requestUrl,
     responseUrl,
@@ -137,6 +142,19 @@ export async function probeSearchDifferential(input) {
     probeA.listLength === probeB.listLength &&
     probeA.listLength === probeC.listLength;
 
+  // 铁证：不同关键词产生完全相同的请求，且关键词根本没进入请求内容
+  // GET  → URL 必须变；URL 不变 = 关键词被丢弃
+  // POST → URL 不变是正常的（表单提交），要看 body 参数是否带上了关键词
+  const isPost = probeA.method === "POST";
+  const sameRequestUrl = Boolean(probeA.requestUrl) && probeA.requestUrl === probeB.requestUrl;
+  const sameRequestUrlAll =
+    sameRequestUrl && probeB.requestUrl === probeC.requestUrl;
+  const keywordInRequest = isPost
+    ? JSON.stringify(probeA.httpParams || {}).includes(keywordA)
+    : probeA.requestUrl.includes(encodeURIComponent(keywordA)) || probeA.requestUrl.includes(keywordA);
+  const keywordMissingFromUrl =
+    Boolean(probeA.requestUrl) && !keywordInRequest;
+
   const findings = [];
   let verdict = "ok";
   let severity = "info";
@@ -148,7 +166,25 @@ export async function probeSearchDifferential(input) {
       code: "echo_absent_title",
       message: `随机不存在的书名「${absentTitle}」被回显在结果中，搜索端点未真正检索`
     });
-  } else if (sameLengthAcrossAll || sameNameSet || (highOverlap && sameLength)) {
+  } else if (sameRequestUrlAll && !isPost) {
+    verdict = "static_response";
+    severity = "error";
+    findings.push({
+      code: "identical_request_url",
+      message:
+        `关键词「${keywordA}」与「${keywordB}」产生了完全相同的请求 URL` +
+        `（${probeA.requestUrl}），关键词根本没有进入请求，这是静态页的铁证`
+    });
+  } else if (keywordMissingFromUrl) {
+    verdict = "static_response";
+    severity = "error";
+    findings.push({
+      code: "keyword_missing_from_request",
+      message:
+        `请求中不含关键词「${keywordA}」` +
+        `（${isPost ? `POST body=${JSON.stringify(probeA.httpParams || {})}` : `URL=${probeA.requestUrl}`}），搜索参数未生效`
+    });
+  } else if (sameNameSet || (highOverlap && sameLength)) {
     verdict = "static_response";
     severity = "error";
     findings.push({
@@ -156,7 +192,16 @@ export async function probeSearchDifferential(input) {
       message:
         `关键词「${keywordA}」/「${keywordB}」/随机不存在书名三次请求返回同样的条数` +
         `（${probeA.listLength}）` +
-        `${highOverlap ? `，书名重合度 ${(overlapRatio * 100).toFixed(1)}%` : ""}，疑似静态页或首页排行`
+        `，书名重合度 ${(overlapRatio * 100).toFixed(1)}%，疑似静态页或首页排行`
+    });
+  } else if (sameLengthAcrossAll && overlapRatio < 0.5) {
+    verdict = "fallback_same_length";
+    severity = "warning";
+    findings.push({
+      code: "same_length_different_items",
+      message:
+        `三次请求条数相同（${probeA.listLength}）但书名集合不同（重合度 ${(overlapRatio * 100).toFixed(1)}%），` +
+        `说明站点在无匹配时回退到热门/推荐列表，而不是真正按关键词检索`
     });
   } else if (probeA.echoContainsKeyword === false) {
     verdict = "keyword_absent";
@@ -207,6 +252,14 @@ export async function probeSearchDifferential(input) {
       sameFirstItem,
       sameLength,
       sameLengthAcrossAll,
+      sameRequestUrl,
+      sameRequestUrlAll,
+      keywordMissingFromUrl,
+      keywordInRequest,
+      methodA: probeA.method,
+      httpParamsA: probeA.httpParams,
+      requestUrlA: probeA.requestUrl,
+      requestUrlB: probeB.requestUrl,
       absentTitleEchoed: cEcho
     }
   };

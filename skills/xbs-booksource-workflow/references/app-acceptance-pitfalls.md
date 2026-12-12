@@ -310,6 +310,53 @@ V1 基准（全保留）
 
 书旗这次的 A/B 两类就是 `validConfig`（35 处，含 31 个 bookWorld 分类）和 `nextPageUrl`（2 处）。
 
+## 4.7 表单（POST）搜索站的关键词长度限制：live 失败不等于源坏了
+
+**案例**：抖音小说-笔趣阁（`https://www.douyinxs.com/`，POST 表单搜索）
+
+**症状**：`searchBook` `list_len=0`，`probe-search` 判 `keyword_absent`，手动看返回只有 61 字节：
+```
+alert("关键字最少 10 个字符");window.history.go(-1);
+```
+
+**真相**：站点对关键词有**字节长度下限**。中文按 UTF-8 每字 3 字节：
+- 「都市」= 6 字节 → 被拒 → 返回 alert 壳 → 列表 0 条
+- 「斗破苍穹」= 12 字节 → 通过 → 20 条搜索结果、300 章目录、正文正常
+
+**判据**：搜索返回体极短（< 1KB）且不含目标容器 → 先怀疑关键词长度，而不是改 XPath。
+
+**正确做法**：
+1. 用 ≥4 个汉字（≥12 字节）复测；
+2. `probe-search` 的两个关键词都要够长，否则会一直 `keyword_absent`；
+3. 站点提示的字数是**按字节**还是按字符要以实际请求验证（本例按字节）。
+
+### 4.8 `/text()` 遇到嵌套子标签时返回空：去掉 `/text()` 让引擎取 textContent
+
+**案例**：听书网（`https://m.tingshuwang.cc/`）搜索项的作者
+
+**症状**：`searchBook.author` 恒为空 → 内核报 `every item lacks author (all would be dropped by app)`。但页面上明明有作者。
+
+**根因**：作者写在 `<em class="author">` 内部**嵌套的子标签**里：
+```html
+<em class="author">阿泽 <a>随尘而去</a> <a>雪山飞炭</a></em>
+```
+- `//em[contains(@class,'author')]/text()` → 只取到 em 的**直接文本节点**（全是空白），多个空白节点 join 后仍为空
+- `//em[contains(@class,'author')]`（**去掉 `/text()`**）→ 引擎取 `node.textContent` → 拿到完整作者串
+
+**规则**：
+- 目标元素内部**只有纯文本** → 用 `/text()`
+- 目标元素内部**含嵌套标签**（`<a>`/`<span>`/`<i>`）→ **去掉 `/text()`**，让引擎取 textContent
+
+**这类问题正是 `field_hits` 的价值**：author 命中 0/N 立刻暴露，而旧的「只看首条 sample_item」完全看不见。
+
+### 4.9 搜索项缺 author 会被 App 静默丢弃（听书网实测）
+
+听书网原源 `searchBook.author` 是**空字符串** `""`（不是缺失，是空值）。App 要求 `bookName` 与 `author` 双非空，否则**整条丢弃**，表现为「App 里搜不到，但 validator 报 list_len=10 pass」。
+
+修法二选一：
+- 站点真有作者 → 填 XPath（听书网：`.//em[contains(@class,'author')]`）
+- 站点没有作者（漫画站、听书站常见）→ 填默认值：`"author": "@js:return '佚名';"`
+
 ## 5. 字段规则写法速查表（四类源通用）
 
 | 场景 | 首选写法 | 禁用 |

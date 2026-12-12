@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-12-13（批量体检修 3 处：听书网 author/请求头、探测器 POST 支持、关键词长度限制）
+- **听书网-B 修复**（`tingshu-B.json` / `tingshu-B.xbs`）
+  - `searchBook.author` 原为**空字符串** → App 要求 bookName+author 双非空，会**静默丢弃全部搜索结果**；改为 `.//em[contains(@class,'author')]`
+  - 去掉 `/text()`：作者名在 `<em class="author">` 的嵌套子标签里，`/text()` 只取到空白直接文本节点
+  - `bookDetail` 补 `requestInfo`（原来缺失，详情页无请求 URL）
+  - 删除空的 `searchBook.cat`；`bookName`/`status` 选择器精确化
+  - 复测：searchBook field_hits author/bookName/detailUrl/cover/status 全 2/2，bookDetail pass，chapterList 929 章 pass
+- **探测器加 POST 支持与铁证判据**（`services/searchProbe.js`）
+  - GET：不同关键词产生**完全相同请求 URL** → `static_response`(error)，关键词根本没进请求
+  - POST：URL 不变是正常的（参数在 body），改查 `httpParams` 是否带上关键词；缺失 → `static_response`(error)
+  - 新增 `fallback_same_length`(warning)：三次条数相同但书名集合不同 → 站点无匹配时回退热门榜，不是假搜索
+  - 报告新增 `methodA` / `httpParamsA` / `keywordInRequest` / `sameRequestUrlAll`
+- **新增两条坑记录**（`app-acceptance-pitfalls.md` §4.7 / §4.8 / §4.9）
+  - §4.7 表单搜索站的关键词**字节长度下限**：「都市」6 字节被拒返回 alert 壳，「斗破苍穹」12 字节通过（抖音小说实测，20 条 / 300 章 / 正文 pass）
+  - §4.8 `/text()` 遇嵌套子标签返回空 → 去掉 `/text()` 让引擎取 textContent
+  - §4.9 搜索项缺 author 会被 App 静默丢弃（空字符串与缺失同样致命）
+- `test-request-response-gate.md` §7.1 判定表更新：补 `fallback_same_length`、POST 表单说明、判定依据列
+
 ## 2026-12-13（三项自动检查：假搜索差分 / 子字段逐项命中 / 空值 lint）
 - **新增 `probe-search` 子命令**（`xbs_tool.py` + `validator/src/services/searchProbe.js` + `cli.js`）
   - 三组请求交叉比对：真实词 A / 无关真实词 B / 随机不存在书名 C
