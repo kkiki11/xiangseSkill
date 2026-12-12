@@ -182,6 +182,7 @@ python3 tools/scripts/xbs_tool.py roundtrip -i /abs/source.json -p /abs/source.v
 ## 6. 交付状态判定
 
 - `pass`：五关卡全过 + 四模块四步链（含 bookWorld）字段全干净 + package/roundtrip 一致
+- 交付默认**保留** `validConfig: ""` 与空 `nextPageUrl: ""`（2026-12-13 真机对照：省略后不崩但体验略逊，详见 [app-acceptance-pitfalls.md](app-acceptance-pitfalls.md) §4.5）
 - `fail`：任一 schema/editor/live/解析字段 失败
 - `blocked`：站点风控、鉴权、官方 App 不可用
 - `need_input`：缺 URL/样本/书源文件

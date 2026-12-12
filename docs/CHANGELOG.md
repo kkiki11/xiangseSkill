@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-13（空字段省略 vs 保留空串：真机对照实验结论）
+- `app-acceptance-pitfalls.md` 新增 §4.5「空字段省略 vs 保留空串」与 §4.6「删除字段的二分定位法」
+  - 实验：书旗小说㉘ 5 版对照（V1 基准 / V2 全删空字段 / V3 全删+时间戳 "0" / V4 只删 validConfig / V5 只删 nextPageUrl）
+  - 结论一：**「空字符串触发类型不匹配崩溃」在香色 2.56.1 不成立**，三版均无闪退（该说法疑源自对方服务端校验逻辑）
+  - 结论二：**保留 `validConfig: ""` 与空 `nextPageUrl: ""` 体验更好**（V1 明显优于 V2/V3），交付默认保留，不做省略改造
+  - 结论三：`lastModifyTime: "0"` 与真实时间戳行为等价，沿用真实戳
+  - 方法论：外部规则先做三版对照实验再决定是否采纳，差异用二分法（V4/V5）收敛到具体字段类型
+- `test-request-response-gate.md` 交付判定补一条：默认保留空字段
+
 ## 2026-12-13（漫画 A/B 双形态真机双通，与音频形成对照）
 - `media-source-patterns.md` 新增 §3.0「漫画的两种返回形态等价」
   - A 形态：`content` 取 XPath 多图 + `JSParser` 包成 `{'urls': '图1\n图2', 'httpHeaders': {...}}`
