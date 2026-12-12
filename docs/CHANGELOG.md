@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-13（媒体源实测回填：正则失效点 + 打包绕行）
+- `jsparser-templates.md` 新增 §9 正则三个高频失效点、§10 媒体源打包与校验绕行
+  - §9.1 属性间多行空白导致单空格正则命中 0（higequ 实例：`<div\n class="result-item"\n data-rid=`），给出 `[^>]*` 与不依赖属性顺序两种写法
+  - §9.2 播放页加密变量改名（`let code` → `const encodedUrl`），要求一份源兼容多形态 + 明文兜底 + 解码后校验 `http` 前缀
+  - §9.3 `[\s\S]*?` 才跨行，`.` 默认不跨行
+  - §10 media 源 schema 只认 `text`，打包必须 `--skip-schema-check`；`bookDetail`/`chapterList` 可缺 `requestInfo`
+- `media-source-patterns.md` 检查表补第 9/10 条，新增 §5「已实测记录」：污漫天堂（三步 pass）、搬运网、higequ（搜索与播放两处正则修正+解码出酷我 mp3 直链）、听书网、music.itzo 的实测状态
+- 交付 `higequ-fixed.xbs`（修正 searchBook 正则容忍属性空白 + chapterContent 兼容 encodedUrl/let code/明文 + config.host 拼接 + iPhone UA）
+
 ## 2026-12-13（媒体源三件套 + App 真机 pitfalls）
 - 新增 `skills/xbs-booksource-workflow/references/media-source-patterns.md`：audio / video / comic 三类源范式
   - `sourceType` 四分支对照表；媒体源 `chapterContent` 返回「地址」不是「内容」

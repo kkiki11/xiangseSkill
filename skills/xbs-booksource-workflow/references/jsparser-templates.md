@@ -194,3 +194,72 @@ function functionName(config, params, result) {
 4. **不依赖浏览器全局**：`atob`、`CryptoJS`、`escape` 在 JavaScriptCore 里不存在，Base64/MD5 自己实现。
 5. **`sourceRegex` 的 `.` 写成 `[.]`**，且必须与 JSParser 成对出现（只嗅探不包装 → 格式化后 nil）。
 6. **validator 不执行 JSParser**（报 `Unsupported Xiangse capability: JSParser`），JSParser 相关交付只能靠真机验收。
+
+## 9. 正则写的三个高频失效点（实测踩过）
+
+### 9.1 属性之间有多行空白，单空格正则必失配
+
+站点 HTML 常被格式化输出，属性之间是大段空白和换行：
+
+```html
+<div
+      class="result-item"
+      data-rid="228908"
+>
+```
+
+写成 `<div class="result-item" data-rid="(\d+)"` 要求两属性间恰好一个空格 → **命中 0 条**，且不报错。
+
+正确写法：属性之间用 `[^>]*` 吞掉任意空白，或干脆不依赖属性顺序：
+
+```js
+// 写法一：允许属性间任意空白
+/<div[^>]*class="result-item"[^>]*data-rid="(\d+)"[\s\S]*?result-title">([\s\S]*?)<\/div>/
+
+// 写法二：不依赖属性顺序（最稳）
+/data-rid="(\d+)"[\s\S]{0,400}?result-title">([\s\S]*?)<\/div>/
+```
+
+**自检**：把 live 页 HTML 存下来，用 python `re.findall` 跑一遍源里的正则，命中数必须与肉眼可见的条目数一致。
+
+### 9.2 播放页的加密变量名会改版
+
+同一站点半年内可能换写法。同一份源里必须兼容多形态：
+
+```js
+// 现在（2026-12）：const encodedUrl = "aHR0cHM6Ly9rdy1lci5rdXdvLmNuLy4uLm1wMw==";
+// 旧版：let code = "xxxx";
+// 无加密：<audio src="...mp3"> 或 var videourl='...mp3'
+var m = str.match(/encodedUrl\s*=\s*"([^"]+)"/) || str.match(/let\s+code\s*=\s*"([^"]+)"/);
+var out = '';
+if (m) out = b64d(m[1]);
+else {
+  var pm = str.match(/https?:\/\/[^\s"'<>]+\.(?:mp3|m4a|m3u8)[^\s"'<>]*/);
+  if (pm) out = pm[0];
+}
+if (!out || out.indexOf('http') !== 0) return '';
+```
+
+**要点**：Base64 解码后必须校验前缀是 `http`，否则说明解错或变了结构，宁返回空也不要返回垃圾串。
+
+### 9.3 `\s` 与 `\S` 在 `[\s\S]` 里的跨行语义
+
+`[\s\S]*?` 才跨行；`.` 默认不跨行。凡是跨标签抓中间字段（标题、作者夹在两层 div 之间），一律用 `[\s\S]*?` 而不是 `.*?`。
+
+## 10. 媒体源打包与校验的绕行
+
+validator 的 schema 只接受 `sourceType: "text"`，音频/视频/漫画源会直接报：
+
+```
+[alias] sourceType 必须为枚举值 ['text']，当前为: 'audio'
+[alias] 动作 bookDetail 缺少字段: requestInfo
+```
+
+这是校验器覆盖面限制，不是源写错。打包命令必须跳过 schema：
+
+```bash
+python3 tools/scripts/xbs_tool.py json2xbs -i source.json -o source.xbs --skip-schema-check
+python3 tools/scripts/xbs_tool.py xbs2json -i source.xbs -o roundtrip.json   # 回转确认 JSParser 未被吞
+```
+
+**注意**：媒体源可以不写 `bookDetail.requestInfo` / `chapterList.requestInfo`（靠 JSParser 直接造列表），schema 会报「缺少 requestInfo」，这只影响 schema 过检，不影响 App 运行。

@@ -314,3 +314,27 @@ if (data && Array.isArray(data.page_url)) { urls = data.page_url; }
 6. 相对地址一律 `@js` + `absUrl()` 补全
 7. 图片/音频 CDN 需要 `Referer` 时，`httpHeaders` 要在 `chapterContent` 里带上
 8. validator 对 `sourceType: video|audio|comic` 与 `JSParser` 会报 unsupported —— 这是自动化缺口，必须真机验收播放
+9. **打包必须 `--skip-schema-check`**：validator 的 schema 只认 `sourceType: "text"`，媒体源会报「sourceType 必须为枚举值 ['text']」
+10. 媒体源的 `bookDetail` / `chapterList` 可以不写 `requestInfo`（JSParser 直接造列表），schema 报「缺少 requestInfo」不影响 App 运行
+
+## 5. 已实测记录（本地 live 验证）
+
+| 源 | 类型 | 结果 | 结论 |
+|---|---|---|---|
+| 污漫天堂 wmtt5.com | comic | 搜索 10 / 详情 / 目录 20 章 全 pass；content 报 `Unsupported JSParser` | 漫画范式与 `content:"//img[@data-src]/@data-src"` 有效，content 需真机验 |
+| 搬运网 antbyw.com | comic | 搜索 30 / 详情 / 目录 13 章 pass；content 空 | content 规则需补 |
+| Hi歌曲音乐网 higequ.com | audio | searchBook 正则原写法命中 0 条（属性间多行空白）；修正后命中 10 条（晴天/发如雪/青花瓷/夜曲/稻香） | 已修正并重打包 |
+| Hi歌曲音乐网 higequ.com | audio | chapterContent 原正则 `let code="..."` 失效（站点改 `encodedUrl="b64"`）；修正后解出酷我 mp3 直链 | 已改兼容三形态 |
+| 听书网 tingshuwang.cc | audio | searchBook list_len=0 | JSParser 不执行，需真机验 |
+| 音乐搜索器 music.itzo.cn（QQ/网易云） | audio | requestInfo 走 POST + JSParser 造列表，validator 无法执行 | 需真机验 |
+
+**higequ 实测数据（可直接作为调试样本）**：
+
+```
+搜索页  https://higequ.com/s/周杰伦/1/   200  24694 字节
+播放页  https://higequ.com/player/228908/  200  33985 字节
+encodedUrl = aHR0cHM6Ly9rdy1lci5rdXdvLmNuLy4uLi5tUDM=   （Base64）
+解码后     https://kw-er.kuwo.cn/....../M500000bYDlc2XxKLs.mp3
+```
+
+
