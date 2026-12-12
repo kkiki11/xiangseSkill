@@ -11,6 +11,7 @@ Build only text sources for Xiangse/StandarReader 2.56.1. Keep every validation 
 
 - Read [references/xbs-2561-rule-semantics.md](references/xbs-2561-rule-semantics.md) **before writing any rules**. This is the authoritative semantics reference covering divisionRule splitting, dual-track JSONPath, placeholders, pagination guards, encoding fields, nativeTool methods, bookWorld requirements, XPath preferences, runtime objects, chapter pagination guards, editor compatibility constraints, and ES5 compatibility requirements. Understanding rule evaluation semantics is mandatory.
 - Read [references/xbs-2561-contract.md](references/xbs-2561-contract.md) before creating or changing JSON rules.
+- Read [references/test-request-response-gate.md](references/test-request-response-gate.md) **before reporting any source as passed**. This is the mandatory acceptance gate for modified (二改) builds: the four-module (参数/响应/解析/协议) × four-step (search/detail/catalog/content) + bookWorld checklist every source must pass. Includes the five fail-closed gates and the known failure patterns (bookWorld structure, requestFilters form, field pollution, GBK encoding, proxy interference).
 - Read [references/verification-and-delivery.md](references/verification-and-delivery.md) before running validation, packaging XBS, importing into an app, or reporting success.
 
 ## Preserve the evidence layers
@@ -136,6 +137,8 @@ python3 tools/scripts/xbs_tool.py simulate-live \
 ```
 
 Require `schema_check=PASS`, no blocking editor risk, `simulation_verdict.status=pass`, `overall_verdict.status=pass`, and successful `searchBook`, `bookDetail`, `chapterList`, and `chapterContent` steps.
+
+**For modified (二改) builds, also clear the test-request/response gate** described in [references/test-request-response-gate.md](references/test-request-response-gate.md). Before the four-step run, clear the proxy environment so axios reaches Cloudflare-protected sites directly; verify the `bookWorld` action separately (simulate-live does not exercise it) by fetching the homepage/category page and evaluating its `list`/`title`/`detailUrl` XPath against the real DOM; and confirm every parsed field is clean (no `作者：`/`字數：` prefix, no `查看全部章節` entry, correct GBK `responseEncode`). Only then proceed to packaging.
 
 Treat `blocked` as blocked, not pass. Treat WebView fallback or unsupported sniff/decryption behavior as incomplete evidence.
 The current validator executes only `parserID: DOM` with `responseFormatType: html|json`. It reports JS parsers/hooks, other response formats, `webViewSniff`, `webViewContentRules`, and GBK POST parameter encoding as unsupported errors. Pagination via `nextPageUrl` is automated (page loop capped by `moreKeys.maxPage`; merged list/content in `requestDebug.pagination`). It also blocks HTTP/JSDOM fallback when a requested Playwright WebView runtime is unavailable. These are automation capability gaps, not proof that the official App rejects the source; record the automated gate as incomplete/blocked and do not package it as a live pass.
