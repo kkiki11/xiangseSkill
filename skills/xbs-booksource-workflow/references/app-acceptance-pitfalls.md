@@ -422,6 +422,10 @@ App 的解析器是 TFHpple（libxml2），对 `.` / `./` / `.//` 这类相对�
 
 修后 validator 复测：`field_hits` author/bookName/detailUrl/cover/status 全 `2/2`，`sample_item` 完整。
 
+**App 真机验收（2026-12-13）**：搜索「都市」→ 出 2 本（《都市至强者降临》《都市极品异世录》），点进去**能听到声音**。源可用。
+
+**这条的完整闭环值得记住**：validator 全绿（`list_len=2`、四步 pass）→ App 里搜不到书 → 用户从调试输出发现 list 项只剩 `detailUrl` → 定位到路径前缀 → 改全局路径 → App 复验通过。**如果只看 validator 的 pass 报告，这个 bug 会被永远漏掉。**
+
 ## 5. 字段规则写法速查表（四类源通用）
 
 | 场景 | 首选写法 | 禁用 |

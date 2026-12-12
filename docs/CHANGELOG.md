@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-13（听书网 App 真机验收通过：全局路径铁律闭环）
+- `app-acceptance-pitfalls.md` §4.11 补真机结论：搜索「都市」出 2 本，点进去能听到声音，源可用；并记录完整闭环（validator 全绿 → App 搜不到 → 调试输出暴露字段缺失 → 定位路径前缀 → 修 → 复验通过）
+- `test-request-response-gate.md` 新增 §7.5「App 调试输出的字段缺失自检」：字段 key 缺失 = 路径前缀错 / key 存在但空 = 选择器没内容 / 只剩一两个字段 = 大概率相对路径问题；并说明这类问题 validator 查不出（它会把 `//` 改写成相对路径求值）
+
 ## 2026-12-13（list 子字段必须用全局 `//` 路径：听书网 App 搜不到书）
 - **听书网-B 再次修复**（`tingshu-B.json` / `tingshu-B.xbs`）
   - 5 处 list 子字段由相对路径 `.//...` 改为全局 `//...`（`bookName` / `author` / `status` / `cover` + bookWorld 一个分类的 cover）

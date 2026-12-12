@@ -281,6 +281,25 @@ python3 tools/scripts/check_xiangse_schema.py --strict-requestinfo --ignore-empt
 # → WARNING_COUNT: 0
 ```
 
+### 7.5 App 调试输出的字段缺失自检（配合 §4.10 使用）
+
+App 内测试某一步时，打开调试输出看「原始解析数据」。对 list 步骤，逐项检查字段：
+
+```json
+{ "success": true, "listLengthOnlyDebug": 2,
+  "list": [ { "detailUrl": "/book/A/" },
+            { "detailUrl": "/book/B/" } ] }
+```
+
+| 现象 | 结论 | 动作 |
+|---|---|---|
+| 某字段 **key 缺失** | 该字段规则求值失败 | 检查路径前缀：`./` `.//` `@href`（无 `//`）→ 改成 `//` 全局路径（见 [app-acceptance-pitfalls.md](app-acceptance-pitfalls.md) §4.10） |
+| 某字段 **存在但为 ""** | 求值成功但取到空 | 检查选择器是否匹配到内容、是否需要去掉 `/text()`（嵌套子标签时见 §4.8） |
+| 某字段 **有值但整条被丢弃** | App 要求 `bookName` + `author` 双非空 | 补 `author`，无作者时填 `@js:return '佚名';` |
+| list 项只有一两个字段 | 大概率是路径前缀形式错 | 同第一行 |
+
+**这条自检比 validator 报告更接近真相**：validator 会把 `//` 改写成相对路径求值，因此路径前缀写错时它照样 pass；只有 App 的原始解析数据能暴露「字段直接消失」。
+
 ### 7.4 三项能力的使用顺序
 
 ```
