@@ -489,6 +489,106 @@ for f in glob.glob('*.json'):
 
 **修后实测**：目录 URL = `https://tw.btbox.cc/chapter/z8McbwWCvPqgqtYuWWlND.html`，**500 章**全部解析（原来 3 章）。
 
+## 4.14 站点新增「关键词最少 N 字节」门槛 → 搜索整条 nil（`<TFHpple: 0x…>`）
+
+**案例**：抖音小说（douyinxs.com）
+
+**现象**：App 内搜索 → **格式化后的数据 nil，原始解析数据 `<TFHpple: 0x282225a60>`**。
+用户在 App 里搜「都市」「庆余年」「遮天」等 2–3 字词，**一个都搜不到**；
+搜 4 字以上的书名（如「斗破苍穹」「一世独尊」）就正常。
+
+**关键排查动作**：先用 validator 跑 `--keyword 都市`，如果它也返回 `list_len=0`，
+说明**不是规则问题，是站点改了**。直接用 curl / python 打站点：
+
+```bash
+python -c "
+import urllib.request,urllib.parse
+for kw in ['都市','庆余年','斗破苍穹']:
+    b=urllib.parse.urlencode({'searchkey':kw}).encode()
+    r=urllib.request.urlopen(urllib.request.Request('https://www.douyinxs.com/search/',data=b,
+        headers={'User-Agent':'Mozilla/5.0 (iPhone)','Content-Type':'application/x-www-form-urlencoded'}),timeout=20)
+    t=r.read().decode('utf-8','replace')
+    print(kw, len(t), 'novelslist2' in t, t[:70])
+"
+```
+
+**实测输出**（2026-12-13 07:0x）：
+
+| 关键词 | UTF-8 字节 | 站点响应 | 结果 |
+|---|---|---|---|
+| 都市 | 6 | `<script>alert("关键字最少 10 个字符")</script>` | 拦 |
+| 庆余年 | 9 | 同上 | 拦 |
+| 斗破苍穹 | 12 | 正常搜索页 | 放行 |
+| abcdefghij | 10 | 正常搜索页 | 放行 |
+
+**根因**：服务端对 `searchkey` 按 **收到的原始字节数**（非字符数）判定 `>= 10`，
+不满足就返回 61 字节的 alert 脚本页。这页里**没有 `novelslist2` 容器** →
+`list` XPath 命中 0 → App 的 `formatCallBackResponse` 拿不到非空 `list` →
+格式化后数据 nil；而 `responseFormatType: "html"` 让 TFHpple 把整页解析成一个
+DOM 节点对象 → 「原始解析数据」显示 `<TFHpple: 0x…>` 指针。
+
+**注意两点**：
+1. **半角空格会被服务端 trim**（`庆余年 ` 补成 10 字节仍被拦），**全角空格 U+3000 不会被 trim**，
+   且 UTF-8 下 3 字节 / GBK 下 2 字节 → 两种编码都能过门槛。
+2. **补位不影响站点模糊匹配**：`斗破苍穹` 与 `斗破苍穹　　` 返回的 20 条**完全一致**；
+   `都市　　　　` 返回 20 条里 19 条书名含「都市」。App 侧过滤用的是用户输入的
+   原始 `keyWord`（不是补位后的），所以不会误丢条目。
+
+**修法**（在 `requestInfo` 里补位，单行 `@js:`）：
+
+```json
+"requestInfo": "@js:var k=params.keyWord?String(params.keyWord):'';"
+  +"var u=0,g=0;"
+  +"for(var i=0;i<k.length;i++){var c=k.charCodeAt(i);"
+  +"if(c<128){u=u+1;g=g+1;}else{u=u+3;g=g+2;}}"
+  +"var p=String.fromCharCode(0x3000);"
+  +"while(u<12||g<12){k=k+p;u=u+3;g=g+2;}"
+  +"return {url: config.host+'search/', 'POST': true, 'httpParams': {'searchkey': k}};"
+```
+
+**为什么补到 12 而不是 10**：留 2 字节余量，避免中英文混排时边界抖动；
+同时要求 UTF-8 与 GBK 两种口径都 >= 12，兼容 App 用不同编码发 POST body 的情况。
+
+**规则字面双引号同时要清**：本例 `bookDetail.author` / `bookDetail.desc` 的 `@js:`
+正则里含字面 `"` → App 序列化主配置 JSON 时报「双引号冲突」。
+把 `/["\u201c\u201d]/g` 改成 `/[\u0022\u201c\u201d]/g`（`\u0022` == `"`），
+语义等价但 JSON 里不再出现裸双引号。
+
+**通用自检**（扫全库找规则里的裸双引号）：
+
+```bash
+python -c "
+import json,glob,os
+for f in glob.glob('*.json'):
+    d=json.load(open(f,encoding='utf-8'))
+    for alias,src in d.items():
+        if not isinstance(src,dict): continue
+        for act,v in src.items():
+            if not isinstance(v,dict): continue
+            for fld,val in v.items():
+                if isinstance(val,str) and '\"' in val:
+                    print(f,alias,act,fld)
+"
+```
+
+### 4.15 同一站点的「合集版能搜 / 单源版搜不到」怎么判
+
+**案例**：抖音 —— 用户反馈「合集版能搜索，重新给的单源版不能搜」。
+
+**排查**：先把两个 XBS 解码成 JSON 逐字段 diff。**结论：抖音段逐字节完全相同**，
+配置没有任何差异 → 差别不来自这个源。
+
+**真正的差别**：合集里还有 alicesw / deqixss / 91wxw / twbtbox 四个源，
+它们**不经过抖音的搜索接口**，短关键词照样返回结果；用户看到「有书」就以为搜索成功了。
+一旦单独导入抖音源，抖音自己的门槛就暴露出来。
+
+**教训**：
+- 「合集能搜」≠「每个源都能搜」→ 修好后必须**逐源单独导入单独测**；
+- 排查「A 能 B 不能」时，第一步永远是**解码 diff 两个文件的配置**，
+  排除了配置差异再去查站点/网络；
+- 短关键词是很多站点的隐藏门槛（本书签 10 字节），**App 内测试默认关键词只有 2 字**，
+  极易误判成规则错误。
+
 ## 5. 字段规则写法速查表（四类源通用）
 
 | 场景 | 首选写法 | 禁用 |
