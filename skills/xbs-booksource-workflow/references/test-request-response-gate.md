@@ -210,16 +210,22 @@ python3 tools/scripts/xbs_tool.py probe-search \
 
 **原理**：三组请求交叉比对 —— A（真实词）、B（另一个真实词）、C（随机生成的不存在书名）。
 
-| verdict | severity | 含义 | 处理 |
-|---|---|---|---|
-| `ok` | info | 搜索真实生效 | 通过 |
-| `inconclusive` | warning | 两个词都没结果，无法判定 | 换关键词复测 |
-| `keyword_absent` | warning | 关键词没出现在任何结果书名里 | 搜索可能没生效或匹配质量差；用书名关键词复测 |
-| `suspicious` | warning | A/B 首项与条数都相同 | 换更不相干的关键词复测 |
-| `static_response` | **error** | A/B/C 三次返回同样条数（静态页/首页排行） | **禁止**把该 requestInfo 作为 searchBook 规则 |
-| `fake_search` | **error** | 随机不存在书名被回显 | **禁止**把该 requestInfo 作为 searchBook 规则 |
+| verdict | severity | 含义 | 判定依据 | 处理 |
+|---|---|---|---|---|
+| `ok` | info | 搜索真实生效 | 无异常 | 通过 |
+| `inconclusive` | warning | 两个词都没结果，无法判定 | listLengthA = listLengthB = 0 | 换关键词复测（可能是关键词**字节长度**限制，见 [app-acceptance-pitfalls.md](app-acceptance-pitfalls.md) §4.7） |
+| `keyword_absent` | warning | 关键词没出现在任何结果书名里 | A 的书名里找不到关键词 | 用**书名**关键词复测；也可能是站点弱匹配 |
+| `suspicious` | warning | A/B 首项与条数都相同 | sameFirstItem && sameLength | 换更不相干的关键词复测 |
+| `fallback_same_length` | warning | 三次条数相同但书名集合不同 | sameLengthAcrossAll && overlapRatio < 0.5 | 站点在无匹配时**回退热门/推荐列表**，不是真检索；换词或换搜索入口 |
+| `static_response` | **error** | 静态页 / 关键词没进请求 | **GET**：A/B 请求 URL 完全相同，或关键词不在 URL 中。**POST**：关键词不在 body 参数中。或书名集合完全相同 | **禁止**把该 requestInfo 作为 searchBook 规则 |
+| `fake_search` | **error** | 随机不存在书名被回显 | C 的结果书名包含随机词 | **禁止**把该 requestInfo 作为 searchBook 规则 |
 
-报告字段：`summary.overlapRatio`（A/B 书名 Jaccard 重合度）、`summary.sameLengthAcrossAll`、`probes.*.fieldHits`。
+**POST 表单搜索的特别说明**：表单搜索的 URL 不变是正常的（参数在 body 里），所以
+- **不能**用「URL 相同」判 POST 源为假搜索；
+- 改为检查 **body 参数是否带上关键词**（`httpParams` 里含该词才算生效）；
+- 报告 `summary.methodA` / `summary.httpParamsA` 可查实际请求体。
+
+报告字段：`summary.overlapRatio`（A/B 书名 Jaccard 重合度）、`summary.sameLengthAcrossAll`、`summary.sameRequestUrl`、`summary.keywordInRequest`、`summary.methodA`、`summary.httpParamsA`、`probes.*.fieldHits`。
 
 **注意**：站点本身是弱匹配（如书旗搜「都市」返回不相关书）**不会**被判为假搜索——A/B 条数不同、书名集合不同即通过。
 「三次条数相同但书名不同」判 `fallback_same_length`（warning，站点回退热门榜），「URL 完全相同」或「关键词没进请求」才判 `static_response`（error）。
