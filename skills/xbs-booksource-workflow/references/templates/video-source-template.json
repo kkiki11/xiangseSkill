@@ -1,0 +1,122 @@
+{
+  "站点名-v1": {
+    "sourceName": "站点名-v1",
+    "sourceUrl": "https://example.com",
+    "sourceType": "video",
+    "enable": 1,
+    "weight": "9999",
+    "miniAppVersion": "2.56.1",
+    "lastModifyTime": "1786244467",
+    "httpHeaders": {
+      "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+      "Referer": "https://example.com"
+    },
+    "searchBook": {
+      "actionID": "searchBook",
+      "parserID": "DOM",
+      "validConfig": "",
+      "responseFormatType": "json",
+      "requestInfo": "@js:\nvar url = config.host + '/api/search?type=mh&page=' + params.pageIndex + '&pageSize=20&keyword=' + encodeURIComponent(params.keyWord);\nreturn {'url': url, 'httpHeaders': config.httpHeaders};",
+      "host": "https://example.com",
+      "list": "$.data.list",
+      "bookName": "$.title",
+      "detailUrl": "$.url",
+      "cover": "$.cover",
+      "author": "$.author",
+      "desc": "$.description",
+      "moreKeys": {
+        "maxPage": 1
+      }
+    },
+    "bookDetail": {
+      "actionID": "bookDetail",
+      "parserID": "DOM",
+      "validConfig": "",
+      "responseFormatType": "html",
+      "requestInfo": "%@result",
+      "host": "https://example.com",
+      "title": "//h2[@class=\"comic-title\"]/text()",
+      "cover": "//img[@class=\"comic-cover\"]/@src",
+      "desc": "//div[@class=\"comic-desc\"]/text()",
+      "cat": "//span[@id=\"author\"]//a/text()",
+      "status": "//div[contains(text(),\"状态：\")]//a/text()",
+      "lastChapterTitle": "//div[contains(text(),\"状态：\")]//a/text()",
+      "updateTime": "//span[@id=\"updateTime\"]/text()"
+    },
+    "chapterList": {
+      "actionID": "chapterList",
+      "parserID": "DOM",
+      "validConfig": "",
+      "responseFormatType": "html",
+      "requestInfo": "%@result",
+      "host": "https://example.com",
+      "list": "//div[contains(@class,\"episode-grid\")]//a",
+      "title": "//text()",
+      "url": "//@href",
+      "detailUrl": "//@href"
+    },
+    "chapterContent": {
+      "actionID": "chapterContent",
+      "parserID": "DOM",
+      "validConfig": "",
+      "requestInfo": "@js:\nvar host = config.host;\nfunction absUrl(u){\n  if (!u) return \"\";\n  u = String(u);\n  if (/^https?:\\/\\//i.test(u)) return u;\n  if (/^\\//.test(u)) return host + u;\n  return host + \"/\" + u;\n}\nreturn {'url': absUrl(result), 'httpHeaders': config.httpHeaders};",
+      "host": "https://example.com",
+      "JSParser": "function functionName(config, params, result) {\n    var match = result.match(/url=(https?:\\/\\/[^\\s\"'<>&]+\\.m3u8[^\\s\"'<>&]*)/);\n    if (match) {\n        return {'content': decodeURIComponent(match[1]), 'removeHtmlKeys': 'content'};\n    }\n    match = result.match(/https?:\\/\\/[^\\s\"'<>]+\\.m3u8[^\\s\"'<>]*/);\n    if (match) {\n        return {'content': match[0], 'removeHtmlKeys': 'content'};\n    }\n    match = result.match(/https?:\\/\\/[^\\s\"'<>]+\\.mp4[^\\s\"'<>]*/);\n    if (match) {\n        return {'content': match[0], 'removeHtmlKeys': 'content'};\n    }\n    return undefined;\n}"
+    },
+    "relatedWord": {
+      "actionID": "relatedWord",
+      "parserID": "DOM"
+    },
+    "searchShudan": {
+      "actionID": "searchShudan",
+      "parserID": "DOM"
+    },
+    "shudanDetail": {
+      "actionID": "shudanDetail",
+      "parserID": "DOM"
+    },
+    "shudanList": {},
+    "shupingList": {
+      "actionID": "shupingList",
+      "parserID": "DOM"
+    },
+    "shupingHome": {
+      "actionID": "shupingHome",
+      "parserID": "DOM"
+    },
+    "bookWorld": {
+      "分类名1": {
+        "_sIndex": 0,
+        "actionID": "bookWorld",
+        "parserID": "DOM",
+        "validConfig": "",
+        "responseFormatType": "html",
+        "requestInfo": "@js:\nvar url = config.host + '/cate?typeId=1&page=' + params.pageIndex;\nreturn {'url': url, 'httpHeaders': config.httpHeaders};",
+        "host": "https://example.com",
+        "list": "//div[@id=\"dataList\"]/section",
+        "bookName": "//div[@class=\"title\"]/text()",
+        "detailUrl": "//a/@href",
+        "cover": "//div[@class=\"thumb_img\"]/@data-src",
+        "moreKeys": {
+          "maxPage": 5
+        }
+      },
+      "分类名2": {
+        "_sIndex": 1,
+        "actionID": "bookWorld",
+        "parserID": "DOM",
+        "validConfig": "",
+        "responseFormatType": "html",
+        "requestInfo": "@js:\nvar url = config.host + '/cate?typeId=2&page=' + params.pageIndex;\nreturn {'url': url, 'httpHeaders': config.httpHeaders};",
+        "host": "https://example.com",
+        "list": "//div[@id=\"dataList\"]/section",
+        "bookName": "//div[@class=\"title\"]/text()",
+        "detailUrl": "//a/@href",
+        "cover": "//div[@class=\"thumb_img\"]/@data-src",
+        "moreKeys": {
+          "maxPage": 5
+        }
+      }
+    }
+  }
+}

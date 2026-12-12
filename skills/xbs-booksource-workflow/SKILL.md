@@ -1,17 +1,33 @@
 ---
 name: xbs-booksource-workflow
-description: Build, repair, convert, and verify Xiangse/StandarReader 2.56.1 text book sources in JSON or XBS form. Use when Codex must create a source from a website, fix a broken source, validate Xiangse schema or XPath/JS rules, convert JSON and XBS, investigate empty search/detail/catalog/content results, or produce an import-ready artifact with live-network and official-app evidence.
+description: Build, repair, convert, and verify Xiangse/StandarReader 2.56.1 book sources (text, audio, video, comic) in JSON or XBS form. Use when Codex must create a source from a website, fix a broken source, validate Xiangse schema or XPath/JS rules, convert JSON and XBS, investigate empty search/detail/catalog/content results, extract audio/video/comic media URLs (m3u8/mp3/image lists), diagnose TFHpple nil or quote-conflict errors, or produce an import-ready artifact with live-network and official-app evidence.
 ---
 
 # XBS Booksource Workflow
 
-Build only text sources for Xiangse/StandarReader 2.56.1. Keep every validation layer explicit and fail closed.
+Build sources for Xiangse/StandarReader 2.56.1 across all four `sourceType` values. Keep every validation layer explicit and fail closed.
+
+## Choose the source branch first
+
+`sourceType` decides what `chapterContent` must return. Pick the branch before writing any rule:
+
+| `sourceType` | `chapterContent` returns | Required extra reading |
+|---|---|---|
+| `text` | novel text (cleaned HTML) | this file only |
+| `audio` | audio direct link (mp3/m4a/m3u8), or `{'urls': params.responseUrl}` | [references/media-source-patterns.md](references/media-source-patterns.md) §1 |
+| `video` | video direct link (m3u8/mp4) via `JSParser` | [references/media-source-patterns.md](references/media-source-patterns.md) §2 + [references/jsparser-templates.md](references/jsparser-templates.md) |
+| `comic` | `{'urls': '图1\n图2', 'httpHeaders': {...}}` | [references/media-source-patterns.md](references/media-source-patterns.md) §3 |
+
+Templates to start from: `references/templates/audio-source-template.json`, `references/templates/video-source-template.json`.
 
 ## Load the references
 
 - Read [references/xbs-2561-rule-semantics.md](references/xbs-2561-rule-semantics.md) **before writing any rules**. This is the authoritative semantics reference covering divisionRule splitting, dual-track JSONPath, placeholders, pagination guards, encoding fields, nativeTool methods, bookWorld requirements, XPath preferences, runtime objects, chapter pagination guards, editor compatibility constraints, and ES5 compatibility requirements. Understanding rule evaluation semantics is mandatory.
 - Read [references/xbs-2561-contract.md](references/xbs-2561-contract.md) before creating or changing JSON rules.
 - Read [references/test-request-response-gate.md](references/test-request-response-gate.md) **before reporting any source as passed**. This is the mandatory acceptance gate for modified (二改) builds: the four-module (参数/响应/解析/协议) × four-step (search/detail/catalog/content) + bookWorld checklist every source must pass. Includes the five fail-closed gates and the known failure patterns (bookWorld structure, requestFilters form, field pollution, GBK encoding, proxy interference).
+- Read [references/app-acceptance-pitfalls.md](references/app-acceptance-pitfalls.md) **before trusting a validator `pass`**. It records the official-app failures that the bundled validator cannot catch: `XPath || @js:` pipe rejected by the app, `$.x | @js:` dropping fields in JSON mode, TFHpple nil from XPath string functions, `responseFormatType:"html"` destroying JSParser, quote-conflict (`双引号冲突`) from half-width and full-width quotes, and `listLengthOnlyDebug: 0` from nested list predicates.
+- Read [references/media-source-patterns.md](references/media-source-patterns.md) when building audio, video, or comic sources. It documents the `{'urls': ...}` player contract, the six audio URL shapes, MacCMS `player_aaaa` encrypt=0/1/2 decryption, m3u8 sniffing with `webView + sourceRegex`, comic multi-image `urls`, and the image extraction strategy table.
+- Read [references/jsparser-templates.md](references/jsparser-templates.md) before writing any `JSParser`. It contains six copy-paste templates and the JSON escape-layer table (2 vs 4 backslashes) that causes silent regex failure.
 - Read [references/verification-and-delivery.md](references/verification-and-delivery.md) before running validation, packaging XBS, importing into an app, or reporting success.
 
 ## Preserve the evidence layers
@@ -83,13 +99,26 @@ Open the manifest and confirm that all four URLs and bodies represent different 
 Use the alias wrapper and all required fields from the contract reference. Keep the implementation small and evidence-based.
 Each delivery JSON/XBS artifact must contain exactly one alias. Split multiple sources into separate artifacts so the validated source set and packaged source set are identical.
 
+Field-rule form by data shape (violating this is the top cause of app-side nil):
+
+| Field target | Use | Never use |
+|---|---|---|
+| HTML text (content/desc/bookName/author) | plain XPath node-set + predicate cleanup | pipes, bare `@js:`, XPath string functions |
+| HTML attribute (url/detailUrl/cover) | `//@href`, `//img/@src` | `@href` without `//` |
+| JSON structural (cover/cat/wordCount/status) | plain JSONPath `$.data.x` | pipes |
+| JSON text (name/author/desc/content) | bare `@js:` reading `result.x` | pipes |
+| Media address (audio/video/comic) | action-level `JSParser` with `responseFormatType: ""` | `\|\|@js:` inside the content field |
+| Dynamic JS body | `webView` + `webViewJs` that **returns** wrapped HTML | modifying DOM without returning |
+
 Do not:
 
-- mix Legado/Android fields or `java.getParams()` into Xiangse rules;
+- mix Legado/Android fields, `java.*`, `{{...}}` templates, or `##regex##` replacement into Xiangse rules — these are Legado syntax and Xiangse 2.56.1 cannot evaluate them (fields silently drop or the whole list parses as empty);
 - use `method/data/headers` instead of `POST/httpParams/httpHeaders`;
 - emit `responseFormatType: "text"`;
 - use array/object `requestFilters` in a 2.56.1 delivery artifact;
-- assume `CryptoJS`, `atob`, or a bundled script from the modified sample exists in the official rule runtime;
+- assume `CryptoJS`, `atob`, or a bundled script from the modified sample exists in the official rule runtime (implement Base64/MD5 yourself);
+- use `responseFormatType: "html"` together with `JSParser` (it converts the response to a TFHpple DOM and every string method fails);
+- use `sourceRegex` with an unescaped dot (`.m3u8` also matches `lzm3u8.js`) or without a paired `JSParser`;
 - invent WebView, pagination, decryption, or URL transformations without captured evidence.
 
 ### 4. Pass static gates
@@ -180,6 +209,12 @@ Then verify in the official app:
 - detail page fields are correct;
 - catalog loads real chapter titles and links;
 - at least one normal chapter and one pagination edge case render correctly;
+- **text sources**: chapter body renders, and for dynamic-JS sites wait the full `webViewJsDelay` (4–5 s) before judging;
+- **audio sources**: tapping an episode actually plays sound (validator cannot test playback);
+- **video sources**: an episode plays video; if the app log shows `{"content":"","success":true}`, `responseFormatType` is still `"html"` next to a `JSParser`;
+- **comic sources**: every page image renders, not just the first one;
+- in every step, open the raw parsed data panel and confirm the target field is present (a field missing from raw data means the app rejected that rule form — see [references/app-acceptance-pitfalls.md](references/app-acceptance-pitfalls.md));
+- no `主配置参数格式错误 - 双引号冲突` after searching (half-width and full-width quotes both trigger it);
 - editor save succeeds unchanged, after renaming, and after one rule-field edit.
 
 After a reversible smoke test, quit the App, restore the exact pre-test `sourceModelList.xbs`, verify the restored SHA-256 equals the recorded pre-test hash, relaunch once to confirm it remains stable, and quit again. Keep the backup path and both hashes in the delivery record.

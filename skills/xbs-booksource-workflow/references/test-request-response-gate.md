@@ -59,8 +59,25 @@ searchBook（搜索）→ bookDetail（详情）→ chapterList（目录）→ c
 | searchBook | `bookName` + `author` + `detailUrl`（可选 `cover`） | author 不得带「作者：」「字數：xxx」前缀尾巴 |
 | bookDetail | `title` + `author` + `category` + `cover` + `desc` | author/category 不得带「作者：」「分类：」前缀 |
 | chapterList | `title` + `url` | 不得混入「查看全部章節」「返回目录」等非章节链接 |
-| chapterContent | `content` | 正文非空、段落保留 |
+| chapterContent | `content`（text）/ 媒体地址（audio/video/comic） | 文本源正文非空、段落保留；媒体源必须返回可播放/可显示的直链，见 3.5 |
 | bookWorld | `title` + `detailUrl`（可选 `author`/`cover`） | 同搜索 |
+
+### 3.5 媒体源（audio/video/comic）的解析标准
+
+媒体源的「解析」页不产出正文文本，产出的是媒体地址。判据不同：
+
+| sourceType | 解析页应看到 | 不达标的症状 |
+|---|---|---|
+| `audio` | 音频直链（`http...mp3/m4a/m3u8`）或 `{"urls":"http..."}` | `{"content":""}`、`"urls":""`、`<TFHpple: 0x…>` |
+| `video` | 视频直链（`http...m3u8/mp4`） | 同上；或返回的是包装页 URL（含 `?url=` 的播放器地址） |
+| `comic` | `{"urls":"图1\n图2\n图3","httpHeaders":{...}}` 多行图链 | `"urls":""`、只有第一张图、图片 403 |
+
+媒体源必须额外验三件事：
+1. **`responseFormatType` 是否留空**（与 `JSParser` 同用时写 `"html"` 必炸）；
+2. **返回键名是否复数 `urls`**（音频/漫画），视频用 `{'content': url, 'removeHtmlKeys': 'content'}`；
+3. **validator 的 unsupported 是否只是缺口**：`sourceType: video|audio|comic`、`JSParser`、`sourceRegex` 都会被 validator 报 unsupported，这属自动化缺口，必须真机点播放/翻图验收。
+
+详细范式见 [media-source-patterns.md](media-source-patterns.md)，JSParser 模板见 [jsparser-templates.md](jsparser-templates.md)，App 侧坑见 [app-acceptance-pitfalls.md](app-acceptance-pitfalls.md)。
 
 ### 3.4 协议
 

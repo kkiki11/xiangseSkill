@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026-12-13（媒体源三件套 + App 真机 pitfalls）
+- 新增 `skills/xbs-booksource-workflow/references/media-source-patterns.md`：audio / video / comic 三类源范式
+  - `sourceType` 四分支对照表；媒体源 `chapterContent` 返回「地址」不是「内容」
+  - 音频播放返回范式 `JSON.stringify({'urls': params.responseUrl})`（复数 urls + responseUrl，写 `{'url':...}` 或裸地址必「无内容」）
+  - 音频 URL 六种形态（HTML 属性 / JS 变量 / JS 表达式 / JSON API / 动态签名 / Base64）+ 9 个案例站
+  - 单曲源链路：chapterList 用 JSParser 直接造单章，不解析音频二进制流
+  - 视频三条铁律（JSParser 取代 content 内 `||@js`、`responseFormatType` 留空、`sourceRegex` 用 `[.]` 且必配 JSParser）
+  - MacCMS 四模板 URL 速查（myui / feiwa / 黑猫hl- / STUI）+ `player_aaaa` encrypt=0/1/2 解密模板
+  - 漫画多图 `{'urls': '图1\n图2', 'httpHeaders': {...}}` + 图片提取策略表 + `mReader.initData` 尾逗号清理 + wmtt5/wnacg 实战
+- 新增 `references/app-acceptance-pitfalls.md`：validator `pass` 但 App 炸的坑
+  - validator ↔ App 差异矩阵（管道语法、纯 @js、XPath 字符串函数、JSParser、responseFormatType）
+  - 问题一 TFHpple nil（动态 JS 正文）：接口二跳 JSParser / webView+webViewJs 必须 return / 引号转义 / delay 三个坑
+  - 问题二 双引号冲突（半角 `"` + 全角 `“”`），须全量排查 searchBook/bookDetail/bookWorld 每个分类的 desc
+  - 问题三 只剩 title/success/maxPage:1 → 字段规则三宗罪（管道 / 纯@js / 字符串函数）+ list 嵌套谓词变体
+  - 问题四 JSON 模式管道字段缺失 + Unicode 引号过滤 `/["\u201c\u201d]/g`
+  - 字段规则写法速查表 + 真机验收顺序
+- 新增 `references/jsparser-templates.md`：六个可复制 JSParser 模板 + JSON 转义层级对照（2 vs 4 反斜杠，`\\?` 写错会静默失效）
+- 新增 `references/templates/audio-source-template.json`、`video-source-template.json`
+- `SKILL.md`：description 扩展到 text/audio/video/comic；新增「Choose the source branch first」对照表；references 挂载三份新文档；第 3 步加字段写法速查表与 Legado 语法禁用项；第 8 步验收清单按 sourceType 分支（播放音频 / 播放视频 / 翻全部图片 / 原始解析数据面板）
+- `test-request-response-gate.md`：新增 3.5 媒体源解析标准（audio/video/comic 各自判据 + 三件必验事项）
+
 ## 2026-12-13（二改强制验收门：测试请求响应四模块）
 - 新增 `skills/xbs-booksource-workflow/references/test-request-response-gate.md`：
   - 二改版本每个源必须通过的「参数 / 响应 / 解析 / 协议」四模块 × 「searchBook / bookDetail / chapterList / chapterContent」四步链 + `bookWorld` 清单

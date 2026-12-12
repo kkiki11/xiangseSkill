@@ -1,0 +1,254 @@
+# App 真机验收 pitfalls（validator 过、App 炸的坑）
+
+> 本文全部条目来自官方 StandarReader 2.56.1 App 内实测。核心前提：**bundled validator 的解析引擎与 App 内核行为不一致**，validator `pass` 不代表 App 能跑。凡本文档与 validator 冲突，一律以 App 实测为准。
+
+## 0. validator 与 App 的差异矩阵（先记住）
+
+| 写法 | validator | App 2.56.1 | 结论 |
+|---|---|---|---|
+| 纯 XPath 节点集（`//div[@id='x']/text()`） | ✅ | ✅ | **首选** |
+| XPath 谓词清洗（`[not(contains(.,'…'))]`） | ✅ | ✅ | **首选** |
+| 纯 `@js:` 字段（DOM 模式） | ⚠️ 部分场景 result 不对 | ⚠️ 时好时坏 | 有风险，优先 XPath |
+| `XPath \|\| @js:` 双管道 | ✅ | ❌ 常整条当 XPath 求值 → nil | **按字段实测**，不可盲用 |
+| `$.json \| @js:` 单管道（JSON 模式） | ✅ | ❌ 字段直接缺失 | 改用纯 `@js:` 自取值 |
+| XPath 字符串函数（`substring-after()`/`normalize-space()`/`concat()`） | ⚠️ jsdom 报 node-set | ❌ 返回 `<TFHpple: 0x…>` | **禁用** |
+| `JSParser`（audio/video/comic） | ❌ unsupported | ✅ 正常执行 | 只能真机验 |
+| `responseFormatType:"html"` + JSParser | — | ❌ result 变 DOM 对象，字符串方法全废 | JSParser 场景必须留空 |
+
+**实测校准**：`XPath||@js:` 在 `searchBook.detailUrl` 这类**单值字段**上可正常工作（一个已验证可用源就在用 `$.id||@js:return '/api/v1/books/'+result+'/chapters'`），但在 `content`/`desc` 这类**多值或文本字段**上经常 nil。所以管道不是绝对禁用，是**必须按字段逐一真机验证**。
+
+## 1. 问题一：`格式化后的数据为 nil，原始解析数据：<TFHpple: 0x…>`
+
+### 现象
+
+App 内测试某步骤，「格式化后的数据」= `nil`，「原始解析数据」是一个空 TFHpple 节点对象（指针地址）。TFHpple 是 App 的 libxml2 HTML 解析器，输出节点而非文本 = 节点里没内容。
+
+### 影响范围
+
+任何「正文由页面 JS 动态加载、静态 HTML 里没有正文」的站点。典型特征：
+
+- 章节页 `#chapter-content` 是空容器，只有 `<div class="loading">正在加载章节内容...</div>` 占位
+- 页面带 20KB+ 加载脚本，内含 `$.ajax(...ajax2.php...)` 取正文逻辑
+- 正文套反爬：`token 脚本 → 正文接口`（如 `chapter.js.php` 下发 `chapterToken/timestamp/nonce` → `ajax2.php` 返回 GBK JSON，还要求会话 cookie）
+
+### 根因（三层）
+
+1. **静态 HTML 无正文**：App 拿 HTTP 原文，`content: //div[@id='chapter-content']/text()` 匹配空 div
+2. **正文要 JS 执行**：先请求 token 脚本、再带 token 请求正文接口，纯 XPath 表达不了
+3. **webView 路径没取到值**：`webViewJs` 只改 DOM 没 `return`，App 拿不到解析体 → 仍空
+
+### 解决链（按优先级）
+
+**第 1 步：先判「接口二跳」，能走接口就不上 webView**
+
+识别：页面存在「token 脚本 + 正文接口」（如 `chapter.js.php → ajax2.php`）。用 `JSParser` + `params.lastResponse` + `autoRequestMore` 实现两跳：
+
+```js
+// JSParser 示意（function(config, jsparams, result)）
+if (jsparams.lastResponse) {
+  // 最后一跳：result 是正文接口 JSON，解析正文
+  var data = JSON.parse(result);
+  return {'content': data.data.content, 'removeHtmlKeys': 'content'};
+}
+// 第一跳：返回 token 脚本 / 正文接口地址
+return {'nextPageUrl': '.../ajax2.php?aid=..&cid=..&token=..', 'autoRequestMore': true};
+```
+
+**第 2 步：接口不可行时用 webView 回退**
+
+让 App 用 WebView 加载章节页 → 页面自身 JS 自动取正文 → 注入 JS 取出全文并 **return** → content XPath 提取。实测生效写法：
+
+```json
+"chapterContent": {
+  "actionID": "chapterContent",
+  "parserID": "DOM",
+  "responseFormatType": "html",
+  "requestInfo": "@js:var u = String(result || ''); if (!u && params && params.queryInfo) { u = String(params.queryInfo.url || ''); } return {'url': u, 'webView': true, 'webViewJs': '(function(){var el=document.getElementById(\"chapter-content\");var t=\"\";try{if(typeof NovelState!==\"undefined\"&&NovelState.fullChapterContent){t=NovelState.fullChapterContent;}else if(el&&el.innerText){t=el.innerText;}}catch(e){}if(el){try{el.textContent=t;}catch(e2){}}return \\'<div id=\"chapter-content\">\\'+t+\\'</div>\\';})()', 'webViewJsDelay': 4};",
+  "content": "//div[@id='chapter-content']/text()"
+}
+```
+
+### 三个必踩的坑
+
+1. **`webViewJs` 必须 return 正文**。App 以 `webViewJs` 的**返回值**作为解析体；只改 DOM 不 return（返回 undefined）→ 解析体空 → 依旧 nil。正确：`return '<div id="chapter-content">' + t + '</div>';` 把全文包进与 content XPath 匹配的结构，同时保留 `el.textContent = t` 写 DOM 兜底。
+
+2. **引号转义**。`webViewJs` 是以单引号嵌在 `@js:` 里的字符串，内部再用双引号会两层解引 → `SyntaxError: Unexpected identifier 'chapter'`。规则：内部 JS 字符串统一用单引号并在 `@js:` 里转义为 `\'`；HTML 属性值用双引号（单引号串里无需转义）。
+
+3. **时序与取值**。`webViewJsDelay` 给足 4–5 秒等 ajax 完成。页面全文在全局 `NovelState.fullChapterContent`（`const` 全局词法绑定，跨脚本可访问但**不在 window 上**，注入 JS 直接用变量名取）；取不到兜底 `el.innerText`（首屏内容）。
+
+### 判据速查
+
+- 章节页静态 HTML 有正文 → 纯 DOM 即可
+- 有 token 脚本 + 正文接口 → 优先接口二跳（JSParser）
+- 只有 webView 能执行 → `webView + webViewJs return` 正文
+- 执行后仍 nil → 查返回值、引号转义、delay 三个坑
+
+## 2. 问题二：`主配置参数格式错误 - 双引号冲突，参数需为 js 对象格式`
+
+### 现象
+
+App 内测「搜索」后返回一段 `queryInfo` JSON 并报错，报错 JSON 里 `desc` 含**未转义双引号**（如 `"desc":"...央求："小勇..."..."`）。这段 JSON 是 App 自动生成的（序列化时没转义文本里的 `"`），不是书源写错。
+
+### 根因
+
+`desc` 用 XPath 提纯文本，文本天然可能带引号（小说简介对话引号常见）。App 包装 `queryInfo` JSON 时不转义 → JSON 字符串提前终止 → 解析失败。**两种引号都要处理**：半角 `"` 和全角 `“ ”`（全角同样触发，已实测）。
+
+### 解决链
+
+**写法 A（不推荐）**：纯 `@js:` 过滤。DOM 模式下 `result` 可能不是简介文本，validator 实测 desc 为空。
+
+**写法 B（通用）**：XPath 取文本 + `||@js:` 过滤（半角 + 全角一起）：
+
+```
+//xpath/to/text()||@js:
+var t = String(result || '');
+return t.replace(/"/g, '').replace(/[“”]/g, '').replace(/\s+/g, ' ').trim();
+```
+
+要点：
+1. **必须保留 XPath 前缀**，不要写成纯 `@js:`（DOM 模式纯 `@js:` 的 `result` 不是简介文本）
+2. 所有输出该字段的规则位逐个改，一个不能漏：`searchBook.desc`、`bookDetail.desc`、`bookWorld` 下**每个分类**条目的 `desc`（曾漏掉一个分类导致仍报错）
+3. `bookName` / `author` 报错时同样逐个处理
+4. 改完重打包（SHA-256 变），App 里删旧源再导入
+
+**补充校准**：`XPath || @js:` 管道在**正文 content 字段**上实测 App 解析为 nil（title 正常、content 空、maxPage:1）。最稳是优先纯 XPath 节点集 + 谓词清洗（见问题三）；必须过滤引号时用写法 B 并真机验证该字段。
+
+### 验证
+
+1. `pipeline_new_source.py run -i <json> --keyword <书名> --live` 四步全 200
+2. 重打包，App 删除旧源后重新导入
+3. App 搜索不再报「主配置参数格式错误」即通过
+
+## 3. 问题三：`格式化后的数据为 nil，原始解析数据只剩 title/success/maxPage`
+
+### 现象
+
+「原始解析数据」只剩骨架，目标字段（content/desc）完全缺失：
+
+```json
+{ "title": "第一章 噩梦", "success": true, "maxPage": 1 }
+```
+
+`title` 正常 → 请求和抓取没问题，**问题只在目标字段的规则写法**；`maxPage: 1` → 分页没生效。
+
+### 根因（三类写法问题）
+
+1. **`XPath || @js:` 管道语法**：App 把整条当 XPath 解析 → 匹配不到 → nil（validator 能过、App 必炸的典型）
+2. **纯 `@js:` 字段规则**：DOM 模式 `result` 不是该字段的 XPath 提取值 → 拿不到文本
+3. **字符串函数包在节点集上**（`substring-after()` / `normalize-space()`）：validator jsdom 报 `Value should be a node-set`，App 行为也不一致
+
+### 解决链（通用）
+
+**所有字段规则一律用纯 XPath 节点集表达式，清洗靠 XPath 谓词**：
+
+```json
+"content": "//div[@id='content']/text()[not(contains(.,'(第'))]",
+"title": "//h1[contains(@class,'title')]/text()",
+"nextPageUrl": "//div[contains(@class,'section-opt')]//a[text()='下一页']/@href"
+```
+
+要点：
+1. 目标字段（content/desc/bookName/author）写纯 XPath，不要管道、不要纯 `@js:`、不要字符串函数
+2. 清洗用谓词：`[not(contains(.,'...'))]`、`[position() > N]` 过滤噪点（页码标记、标题混入）
+3. 分页（`maxPage:1` 时）：`nextPageUrl` 也用纯 XPath 取链接（`//a[text()='下一页']/@href`、`select` 下一 option 的 `@value`），末页无链接天然停止，无需 JS 守卫
+4. 可接受的前缀：「作者：xxx」「状态：连载」这类带前缀文本是纯 XPath 的取舍；站点把作者放独立元素（`//a/text()`）时天然干净
+5. 改完先跑 fixture/live 确认目标字段**有值且长度 > 0**，再打包 App 实测
+
+### 变体：搜索 list 空（`listLengthOnlyDebug: 0`）
+
+现象：
+
+```json
+{ "success": true, "listLengthOnlyDebug": 0, "maxPage": 1, "list": [] }
+```
+
+`success: true` 说明请求成功、页面抓到了，**问题在 list 的 XPath 写法**（App 对复杂 list 表达式支持差，validator http 引擎却能过）。
+
+案例（包子漫画 baozimh.org）：原 list 用嵌套谓词 + 相对轴：
+
+```xpath
+//a[contains(@href,'/manga/') and .//img[contains(@class,'card')]]
+```
+
+validator 解析 30 条 PASS，App list 空。改简单路径后恢复：
+
+```xpath
+//div[contains(@class,'pb-2')]/a[contains(@href,'/manga/')]
+```
+
+要点：
+1. list 表达式**避免嵌套谓词**（`[... and .//xxx[...]]`），优先「容器 class/位置 + 单个 contains」的简单路径
+2. 字段规则用 **item 相对路径**（`.//h3/text()`、`./@href`）——validator 两个引擎都是 item 上下文求值，相对路径必对；全局 `//` 字段路径在 validator 反而会空（别混用）
+3. 改完 `simulate-live --engine auto` 确认 `list_len ≥ 1`，再 App 实测
+
+## 4. 问题四：JSON 模式 ± 管道 ± 引号复合问题
+
+### 现象
+
+- 「格式化后的数据」nil，「原始解析数据」部分字段有值、部分完全缺失
+- 纯 JSONPath 字段（`cat`/`wordCount`/`cover` = `$.data.kind` / `$.data.words` / `$.data.cover`）正常
+- 管道写法字段（`$.data.xxx | @js:`）**根本不出现在原始数据里** → nil
+- 目录：`list` 纯 JSONPath（`$.data`）能数出 344 条，字段用管道同样丢失
+- 叠加报「双引号冲突」（全角引号未滤）
+
+### 根因（两层）
+
+1. **JSON 模式字段里的管道语法 App 不生效**：`$.x | @js:` / `XPath||@js:` 都是 validator 特有。App 把整条当 JSONPath/XPath 求值，匹配不到 → 字段缺失
+2. **引号过滤不完整**：只滤半角 `"`，站点简介是中文全角 `“ ”` → 残留 → `queryInfo` 序列化冲突
+
+### 解决链
+
+**结构类字段**（cover/cat/wordCount/status，不会含引号）→ 纯 JSONPath：
+
+```json
+"cover": "$.data.cover",
+"cat": "$.data.kind",
+"wordCount": "$.data.words",
+"status": "$.data.status"
+```
+
+**文本类字段**（bookName/name/author/desc/content，可能含引号）→ **纯 `@js:`**（不要管道）：
+
+```json
+"desc": "@js:\nvar t = String(result.intro || '');\nreturn t.replace(/[\"\\u201c\\u201d]/g, '').trim();"
+```
+
+要点：
+1. **JSON 模式下纯 `@js:` 的 `result` 绑定「当前列表项对象」或「详情响应对象」**（与 validator 的 HTML 管道语义不同）：
+   - `searchBook` 字段：`result` = 列表项 → `result.intro` / `result.name` / `result.author`（对应 `$.intro`）
+   - `bookDetail` 字段：`result` = 整个详情响应 → `result.data.intro` / `result.data.name`
+   - `chapterContent.content`：`result` = 章节对象 → `result.content`
+2. 引号过滤用 Unicode 字符类一次覆盖半角+全角：`/[\"\u201c\u201d]/g`（`\u201c` = `“`，`\u201d` = `”`）
+3. 文本字段别用管道；要 JS 就从 `result.xxx` 自取值
+4. `detailUrl` / `url` 这类纯 URL 字段用 `@js:` 取 `result.bookUrl` / `result.url` 是可靠写法
+5. 重打包（SHA-256 变），App 删旧源再导入，避免缓存旧规则
+
+### 判据速查
+
+- 原始数据里「纯 JSONPath 字段有值 + 管道字段缺失」→ 管道 App 不认，改纯 `@js:` 自取值
+- 报「双引号冲突」且已滤半角 → 查全角残留，用 `/[\"\u201c\u201d]/g`
+- JSON 字段规则口诀：**结构字段纯 JSONPath，文本字段纯 `@js:` 自取值，清洗靠 Unicode 字符类**
+
+## 5. 字段规则写法速查表（四类源通用）
+
+| 场景 | 首选写法 | 禁用 |
+|---|---|---|
+| HTML 文本字段（content/desc/bookName） | 纯 XPath 节点集 + 谓词清洗 | 管道、纯 `@js:`、字符串函数 |
+| HTML 属性字段（url/detailUrl/cover） | `//@href` / `//img/@src` | `@href`（缺 `//`） |
+| JSON 结构字段（cover/cat/wordCount/status） | 纯 JSONPath `$.data.x` | 管道 |
+| JSON 文本字段（name/author/desc/content） | 纯 `@js:` 从 `result.x` 自取值 | 管道 |
+| 媒体地址提取（audio/video/comic） | action 级 `JSParser` + `responseFormatType:""` | `content` 里的 `||@js:` |
+| 动态 JS 正文 | `webView + webViewJs` **return** 包装后的 HTML | 只改 DOM 不 return |
+| 分页 | 纯 XPath `nextPageUrl`（`//a[text()='下一页']/@href`） | JS 守卫（末页无链接天然停） |
+
+## 6. 真机验收顺序（不走回头路）
+
+1. **先静态**：schema + editor，只证明结构合法
+2. **再 live**：四步链 200，`list_len ≥ 1`，目标字段长度 > 0
+3. **再真机分步验**：搜索 → 详情 → 目录 → 正文，**每步单独看「原始解析数据」**
+   - 目标字段缺失 → 该字段写法 App 不认（查第 5 节表格）
+   - 只有 title + success + maxPage:1 → 字段规则写法问题
+   - `<TFHpple: 0x…>` → 字符串函数或空节点
+   - `{"content":"","success":true}` → `responseFormatType:"html"` 毁了 JSParser
+4. **报「双引号冲突」** → 全量排查所有 desc/bookName/author 规则位（含 bookWorld 每个分类）
+5. **媒体源（audio/video/comic）**：必须真机点播放/翻图片，validator 无法替代
