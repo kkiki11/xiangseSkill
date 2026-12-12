@@ -1,0 +1,43 @@
+{
+ "假搜索自测源": {
+  "sourceName": "假搜索自测源",
+  "sourceUrl": "https://www.shuqi.com",
+  "sourceType": "text",
+  "enable": 1,
+  "weight": "9999",
+  "miniAppVersion": "2.56.1",
+  "lastModifyTime": "0",
+  "searchBook": {
+   "actionID": "searchBook",
+   "parserID": "DOM",
+   "responseFormatType": "html",
+   "requestInfo": "https://www.shuqi.com/",
+   "host": "https://www.shuqi.com",
+   "list": "//a[contains(@href,'/book/')]",
+   "bookName": "//text()",
+   "author": "//text()",
+   "detailUrl": "//@href"
+  },
+  "bookDetail": {
+   "actionID": "bookDetail",
+   "parserID": "DOM",
+   "responseFormatType": "html",
+   "requestInfo": "%@result",
+   "host": "https://www.shuqi.com"
+  },
+  "chapterList": {
+   "actionID": "chapterList",
+   "parserID": "DOM",
+   "responseFormatType": "html",
+   "requestInfo": "%@result",
+   "host": "https://www.shuqi.com"
+  },
+  "chapterContent": {
+   "actionID": "chapterContent",
+   "parserID": "DOM",
+   "responseFormatType": "html",
+   "requestInfo": "%@result",
+   "host": "https://www.shuqi.com"
+  }
+ }
+}
