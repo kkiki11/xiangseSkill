@@ -357,6 +357,71 @@ alert("关键字最少 10 个字符");window.history.go(-1);
 - 站点真有作者 → 填 XPath（听书网：`.//em[contains(@class,'author')]`）
 - 站点没有作者（漫画站、听书站常见）→ 填默认值：`"author": "@js:return '佚名';"`
 
+## 4.10 list 子字段必须用 `//` 全局路径：`./` `.//` 会让 App 上下文错位
+
+**案例**：听书网（`https://m.tingshuwang.cc/`）搜索项
+
+**现象**：App 内搜索「都市」→ **搜不到书**。App 的调试输出：
+
+```json
+{ "success": true, "listLengthOnlyDebug": 2,
+  "list": [ { "detailUrl": "/book/DouShiZhiJiangZheJiangLin/" },
+            { "detailUrl": "/book/DouShiJiPinYiShen/" } ],
+  "more": false }
+```
+
+**关键信号**：list 项里**只有 `detailUrl`**，其余字段（bookName / author / cover / status）**连 key 都没有**。
+- 字段**缺失** = 该字段规则求值失败（不是「空值」）；
+- 字段**存在但为空串** = 求值成功但取到空。
+
+App 要求 `bookName` 与 `author` 双非空，缺任一 → **整条静默丢弃** → 表现为「搜不到书」。
+
+**根因**：两个字段的差别只有路径前缀：
+
+| 字段 | 写法 | App 结果 |
+|---|---|---|
+| `detailUrl` | `//h5/a/@href`（**全局**） | ✅ 有值 |
+| `bookName` | `.//h5/a/text()`（**相对**） | ❌ key 缺失 |
+| `author` | `.//em[contains(@class,'author')]`（**相对**） | ❌ key 缺失 |
+
+App 的解析器是 TFHpple（libxml2），对 `.` / `./` / `.//` 这类相对当前节点的写法**上下文处理与预期不同**（官方漫画经验同样明确写：「`list` 子字段避免 `./` 和 `.//`，运行时上下文会意外偏移」）。
+
+**规则**：**list 子字段一律用 `//` 全局前缀**，需要限定范围时把容器也写进全局路径：
+
+```
+//h5/a/text()
+//em[contains(@class,'author')]
+//div[contains(@class,'cover')]//img/@src
+```
+
+**为什么 validator 查不出来**：validator 的 `xpath.js#expressionForContext` 会把 `//` **改写成** `.` + expr（即相对当前节点）再求值，所以：
+
+| 写法 | validator（JSDOM） | App（TFHpple） |
+|---|---|---|
+| `//h5/a/text()` | 转成 `.//h5/a/text()` → li 内命中 → ✅ pass | 全局命中 → ✅ 正常 |
+| `.//h5/a/text()` | 原样在 li 内求值 → ✅ pass | **上下文错位 → ❌ 字段缺失** |
+
+**validator 帮不了你这一类** —— 这是「validator 能过、App 必炸」的典型，必须真机验。
+
+**检验方法**：App 内搜索后打开调试输出看 `list`：
+- 某字段 key **缺失** → 路径前缀形式错了（`.` / `./` / `.//`）
+- 某字段 key **存在但为 ""** → 选择器没匹配到内容
+
+### 4.11 修复听书网的完整改动
+
+```diff
+- "bookName": ".//h5/a/text()"
++ "bookName": "//h5/a/text()"
+- "author": ".//em[contains(@class,'author')]"
++ "author": "//em[contains(@class,'author')]"
+- "status": ".//em[contains(@class,'serial')]"
++ "status": "//em[contains(@class,'serial')]"
+- "cover": ".//div[contains(@class,'cover')]//img/@src"
++ "cover": "//div[contains(@class,'cover')]//img/@src"
+```
+
+修后 validator 复测：`field_hits` author/bookName/detailUrl/cover/status 全 `2/2`，`sample_item` 完整。
+
 ## 5. 字段规则写法速查表（四类源通用）
 
 | 场景 | 首选写法 | 禁用 |

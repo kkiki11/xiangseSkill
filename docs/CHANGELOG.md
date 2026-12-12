@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-13（list 子字段必须用全局 `//` 路径：听书网 App 搜不到书）
+- **听书网-B 再次修复**（`tingshu-B.json` / `tingshu-B.xbs`）
+  - 5 处 list 子字段由相对路径 `.//...` 改为全局 `//...`（`bookName` / `author` / `status` / `cover` + bookWorld 一个分类的 cover）
+  - 症状：App 内搜索「都市」**搜不到书**，调试输出里 list 项**只剩 `detailUrl`**（全局路径的字段），其余字段 key 直接缺失 → App 要求 bookName+author 双非空 → 整条静默丢弃
+  - 根因：App 的 TFHpple 对 `.` / `./` / `.//` 上下文处理与预期不同；validator 的 `xpath.js#expressionForContext` 会把 `//` 改写成相对路径，**因此 validator 全 pass 而 App 失败**
+  - 修后 validator 复测：`field_hits` 全 2/2，`sample_item` 完整
+- `app-acceptance-pitfalls.md` 新增 §4.10（list 子字段全局路径铁律 + validator/App 差异对照 + 字段缺失 vs 空串的判读）与 §4.11（听书网完整 diff）
+- `test-request-response-gate.md` §5 字段写法表补注：禁止 `./` / `.//`
+
 ## 2026-12-13（批量体检修 3 处：听书网 author/请求头、探测器 POST 支持、关键词长度限制）
 - **听书网-B 修复**（`tingshu-B.json` / `tingshu-B.xbs`）
   - `searchBook.author` 原为**空字符串** → App 要求 bookName+author 双非空，会**静默丢弃全部搜索结果**；改为 `.//em[contains(@class,'author')]`
