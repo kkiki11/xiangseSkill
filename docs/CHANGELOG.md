@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-13（漫画实测：多图必须换行分隔 + 搜索项必须补 author）
+- `media-source-patterns.md` 新增 §3.1.1 / §3.1.2
+  - §3.1.1 XPath 多值在管道里已是**空格连接的字符串**，直接 join 会把 44 图连成一行；必须 `split(/[\\s\\u3000]+/)` 再 `join('\n')`。附判据「URL 数 = 换行数 + 1 且空格数为 0」
+  - §3.1.2 漫画站列表普遍无 author，App 要求 bookName+author 双非空否则静默丢弃整条；补 `"author": "@js:return '佚名';"`
+- 污漫天堂 wmtt5.com 实测：B 形态（XPath 多图 + 拆分换行）四步 live **全 pass**，content 44 图 44 行 0 空格；A 形态（JSParser）validator 无法执行
+- 实测记录表补 5 个漫画源状态（污漫天堂 / 搬运网 / X漫 / 鸟鸟漫画 / 漫小肆）
+- 交付 `manhua-B.xbs`（四步 live pass，待真机翻图验收）、`manhua-A.xbs`（对照留档）
+
 ## 2026-12-13（音频返回形态二分：A 失败 / B 成功，真机定论）
 - `media-source-patterns.md` §1.1 重写：音频返回形态按场景二分，不再单一结论
   - **S1 搜索直达直链**（chapterList.url 本身就是 mp3/m4a）→ `JSParser` 返回 `JSON.stringify({'urls': params.responseUrl})`

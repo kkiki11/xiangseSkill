@@ -280,6 +280,37 @@ function functionName(config, params, result) {
 - 必须带 `httpHeaders`（Referer + UA），图片 CDN 常做防盗链。
 - 去重（`urls.indexOf(u) < 0`），相册页常有重复图。
 
+### 3.1.1 多图的连接符是换行，不是空格（2026-12-13 实测）
+
+XPath 多值（`//img[@data-src]/@data-src`）在管道里传给 `@js:` 时，**已经是一个空格连接的字符串**，不是数组。直接 `join` 会把 44 张图连成一行，阅读器只认第一张或判定格式非法。
+
+实测数据（污漫天堂 wmtt5.com，44 图）：
+
+```
+错误：空格 43 个，换行 0 个，44 个 URL 挤在一行
+正确：split(/[\s\u3000]+/) 再 join('\n') → 换行 43 个，空格 0 个，44 行干净
+```
+
+正确写法（B 形态，content 直接给）：
+
+```json
+"content": "//img[@data-src]/@data-src||@js:var s=String((result&&result.content!==undefined)?result.content:result||'');var arr=s.split(/[\\s\\u3000]+/);var out=[];for(var i=0;i<arr.length;i++){var u=String(arr[i]||'').trim();if(!u)continue;if(u.indexOf('//')===0)u='https:'+u;if(u.indexOf('http')!==0)u=String(config.host||'').replace(/\\/$/,'')+(u.charAt(0)==='/'?u:'/'+u);if(out.indexOf(u)<0)out.push(u);}return out.join('\\n');"
+```
+
+**判据**：`content` 里「URL 数 = 换行数 + 1」，且空格数为 0。出现「空格数约等于 URL 数」就是没拆分。
+
+### 3.1.2 漫画站的搜索项常缺 author，必须补默认值
+
+漫画站列表通常只有书名 + 链接 + 封面，**没有作者**。而 App 对 `searchBook` 的硬性要求是 `bookName` 和 `author` 都非空，否则**整条被静默丢弃**，表现为「搜索无结果」但 validator 里 `list_len` 正常。
+
+修法：
+
+```json
+"author": "@js:return '佚名';"
+```
+
+实测：污漫天堂原源无 `author` 字段，validator 报 `every item lacks author (all would be dropped by app)`；补上后 sample 为 `{"bookName":"新都市人妻的秘密社团","author":"佚名",...}`。
+
 ### 3.2 图片提取策略表
 
 | 页面形态 | content 规则 |
@@ -353,7 +384,11 @@ if (data && Array.isArray(data.page_url)) { urls = data.page_url; }
 
 | 源 | 类型 | 结果 | 结论 |
 |---|---|---|---|
-| 污漫天堂 wmtt5.com | comic | 搜索 10 / 详情 / 目录 20 章 全 pass；content 报 `Unsupported JSParser` | 漫画范式与 `content:"//img[@data-src]/@data-src"` 有效，content 需真机验 |
+| 污漫天堂 wmtt5.com | comic | 搜索 10 / 详情 / 目录 20 章 pass；**B 形态四步 live 全 pass**，content 44 图 44 行；A 形态（JSParser）validator 无法执行 | 漫画定稿 B 形态 |
+| 搬运网 antbyw.com | comic | 搜索 30 / 目录 13 章 pass；content 空 | content 规则需补 |
+| X漫 xman6.com | comic | 搜索 10 / 目录 20 章 pass；详情缺 title | 需补 bookDetail.title |
+| 鸟鸟漫画 nnhanman9.com | comic | 搜索 10 条但 bookName 全空 → 关键词过滤后无结果 | bookName 选择器失效 |
+| 漫小肆 wzd1.cc | comic | 搜索 9 / 目录 50 章 pass；详情缺 title | 需补 bookDetail.title |
 | 搬运网 antbyw.com | comic | 搜索 30 / 详情 / 目录 13 章 pass；content 空 | content 规则需补 |
 | Hi歌曲音乐网 higequ.com | audio | searchBook 正则原写法命中 0 条（属性间多行空白）；修正后命中 10 条（晴天/发如雪/青花瓷/夜曲/稻香） | 已修正并重打包 |
 | Hi歌曲音乐网 higequ.com | audio | chapterContent 原正则 `let code="..."` 失效（站点改 `encodedUrl="b64"`）；修正后解出酷我 mp3 直链 | 已改兼容三形态 |
