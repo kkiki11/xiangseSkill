@@ -263,3 +263,16 @@ python3 tools/scripts/xbs_tool.py xbs2json -i source.xbs -o roundtrip.json   # �
 ```
 
 **注意**：媒体源可以不写 `bookDetail.requestInfo` / `chapterList.requestInfo`（靠 JSParser 直接造列表），schema 会报「缺少 requestInfo」，这只影响 schema 过检，不影响 App 运行。
+
+## 11. `@js:` 字段规则的换行陷阱
+
+写在 JSON 字符串里的 `@js:` 规则**尽量用单行**。多行写法中的换行符在某些处理链路里会被破坏成字面量 `/n`：
+
+```
+@js:/nvar q = params.queryInfo || {};   ← 错误：JS 语法错误，整条规则静默失效
+@js:var q=params.queryInfo||{};          ← 正确：单行，无换行符
+```
+
+失效时不会报语法错误，只表现为「请求 URL 为空」或「字段没有值」，极易误判为站点结构变化。
+
+自检方法见 [app-acceptance-pitfalls.md](app-acceptance-pitfalls.md) §4.12。

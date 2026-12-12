@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-13（抖音双引号冲突 + 兔兔TBOX 目录未跳目录页：四层根因）
+- **抖音小说修复**（`douyinxs.json` / `douyinxs-fixed.xbs`）
+  - 搜索结果 desc 含全角引号 `“ ”`（「吾乃大爱仙尊是也！」等）→ App 报「主配置参数格式错误 - 双引号冲突」
+  - `searchBook.bookName/author` 与 `bookDetail.desc/author` 全部挂 `/[\"\u201c\u201d]/g` 过滤（书旗同款修法）
+  - 复测：搜索 20 条 / 详情 / 目录 300 章 / 正文全 pass
+- **兔兔TBOX 修复**（`twbtbox.json` / `twbtbox-fixed.xbs`）
+  - 现象：App 目录只 3 条，没跳到目录页；请求 URL 为空
+  - 根因四层：① bookDetail 无 chapterListUrl → ② chapterList 先取 q.detailUrl（详情页）而非 result（目录页）→ ③ XPath `contains(.,'全部章')` 与繁体「全部章節」不匹配 → ④ `@js:` 里混入字面 `/n` 导致整条规则语法错误
+  - 修法：bookDetail 补 chapterListUrl/tocUrl（`contains(.,'全部')` 繁简通吃）；chapterList.requestInfo 改单行、result 优先、并从 `/book/{id}.html` 兜底推导 `/chapter/{id}.html`
+  - 复测：目录 URL = `https://tw.btbox.cc/chapter/z8McbwWCvPqgqtYuWWlND.html`，**500 章**（原 3 章）
+- `app-acceptance-pitfalls.md` 新增 §4.12（`@js:` 混进字面 `\n`/`/n` 静默失效 + 全库自检脚本）与 §4.13（目录页未走到的四层排查链）
+- `jsparser-templates.md` 新增 §11（`@js:` 单行写法铁律）
+
 ## 2026-12-13（听书网 App 真机验收通过：全局路径铁律闭环）
 - `app-acceptance-pitfalls.md` §4.11 补真机结论：搜索「都市」出 2 本，点进去能听到声音，源可用；并记录完整闭环（validator 全绿 → App 搜不到 → 调试输出暴露字段缺失 → 定位路径前缀 → 修 → 复验通过）
 - `test-request-response-gate.md` 新增 §7.5「App 调试输出的字段缺失自检」：字段 key 缺失 = 路径前缀错 / key 存在但空 = 选择器没内容 / 只剩一两个字段 = 大概率相对路径问题；并说明这类问题 validator 查不出（它会把 `//` 改写成相对路径求值）

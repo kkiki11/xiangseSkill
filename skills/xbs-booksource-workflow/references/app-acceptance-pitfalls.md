@@ -426,6 +426,69 @@ App 的解析器是 TFHpple（libxml2），对 `.` / `./` / `.//` 这类相对�
 
 **这条的完整闭环值得记住**：validator 全绿（`list_len=2`、四步 pass）→ App 里搜不到书 → 用户从调试输出发现 list 项只剩 `detailUrl` → 定位到路径前缀 → 改全局路径 → App 复验通过。**如果只看 validator 的 pass 报告，这个 bug 会被永远漏掉。**
 
+## 4.12 `@js:` 规则里混进字面 `\n` / `/n` → 整条静默失效
+
+**案例**：兔兔TBOX（tw.btbox.cc）的 `chapterList.requestInfo`
+
+**现象**：App 里目录只有 3 条（详情页的「最新章节」），没有真正跳到目录页；validator 报 `chapterList URL = ""`，`http=0`。
+
+**根因**：规则实际内容是：
+```
+@js:/nvar q = params.queryInfo || {};
+      ↑
+```
+换行符被写成了**字面量 `/n`**（反斜杠在某次路径处理中被转成斜杠，再加上字母 n）。JS 引擎看到 `@js:/nvar ...` 直接语法错误 → 返回 undefined → 请求 URL 为空 → 整个 chapterList 失效。
+
+**关键**：这类错误不会报「规则语法错误」，只是 URL 变空，很容易被误判为「站点结构变了」。
+
+**自检**（一行命令扫全库）：
+```bash
+python3 -c "
+import json,glob,os
+for f in glob.glob('*.json'):
+  d=json.load(open(f,encoding='utf-8'))
+  for alias,src in d.items():
+    if not isinstance(src,dict): continue
+    for act,v in src.items():
+      if not isinstance(v,dict): continue
+      for fld,val in v.items():
+        if isinstance(val,str) and val.startswith('@js:') and val[4:6] in ('/n','\\n'):
+          print(f,alias,act,fld,repr(val[:30]))
+"
+```
+
+**写法建议**：`@js:` 规则**尽量写成单行**，避免换行符在 JSON / 路径处理中被破坏。必须多行时用真实的 `\n`，写完后用上面脚本扫一遍。
+
+### 4.13 目录页没走到：先查 bookDetail 有没有 chapterListUrl
+
+**案例**：兔兔TBOX（tw.btbox.cc）
+
+**现象**：详情页有「查看全部章節 >>」指向 `/chapter/{id}.html`（500 章目录），但 App 在目录步骤请求的还是详情页 `/book/{id}.html`，只解析出 3 条最新章节。
+
+**根因链**（一层层剥）：
+1. 源里 `bookDetail` **没有 `chapterListUrl` / `tocUrl` 字段** → 上一步没输出目录地址；
+2. `chapterList.requestInfo` 先取 `q.detailUrl`（详情页）再取 `result` → **永远命中详情页**；
+3. 补上 `chapterListUrl` 后，XPath 写 `contains(.,'全部章')` 没命中 —— 页面是繁体「全部章**節**」（繁简不匹配）；
+4. 改 `contains(.,'全部')` 后能提取到目录 URL，但 `@js:` 里的字面 `/n` 又让整条规则失效（§4.12）。
+
+**最终修法**：
+```json
+"bookDetail": {
+  "chapterListUrl": "//a[contains(@href,'/chapter/') and contains(.,'全部')]/@href||@js:...补 host...",
+  "tocUrl": "同上"
+},
+"chapterList": {
+  "requestInfo": "@js:var q=params.queryInfo||{};var h=String(config.host||'').replace(/\/$/,'');var u=String(result||q.chapterListUrl||q.tocUrl||q.detailUrl||q.url||'').trim();if(u.indexOf('//')===0)u='https:'+u;else if(u&&u.indexOf('http')!==0)u=h+(u.charAt(0)==='/'?u:'/'+u);var m=u.match(/\/book\/([^\/?]+)\.html/);if(m)u=h+'/chapter/'+m[1]+'.html';if(!u)return '';return {'url':u,'httpHeaders':config.httpHeaders};"
+}
+```
+
+要点三条：
+- **繁简通吃**：匹配「全部」而不是「全部章節」，两岸站点都能用；
+- **`result`（目录 URL）优先级必须高于 `q.detailUrl`（详情页）**；
+- **兜底推导**：从 `/book/{id}.html` 直接拼 `/chapter/{id}.html`，即使上一步没传目录地址也能走对。
+
+**修后实测**：目录 URL = `https://tw.btbox.cc/chapter/z8McbwWCvPqgqtYuWWlND.html`，**500 章**全部解析（原来 3 章）。
+
 ## 5. 字段规则写法速查表（四类源通用）
 
 | 场景 | 首选写法 | 禁用 |
