@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-12-13（二改强制验收门：测试请求响应四模块）
+- 新增 `skills/xbs-booksource-workflow/references/test-request-response-gate.md`：
+  - 二改版本每个源必须通过的「参数 / 响应 / 解析 / 协议」四模块 × 「searchBook / bookDetail / chapterList / chapterContent」四步链 + `bookWorld` 清单
+  - 五个 fail-closed 关卡顺序（schema → editor → live → bookWorld 单验 → package+roundtrip），live 前清空代理变量
+  - 失败模式库：bookWorld 扁平结构闪退、requestFilters 非字符串、字段污染（作者前缀/多余章节）、GBK 缺 `responseEncode`、目录从最新章开始、WebView 动态正文（token/timestamp/nonce 反爬签名）、`parserID: JS` 被判 unsupported、详情页章节折叠、正文容器是 `<article>`、搜索最少字符数限制
+  - 5.2 双 ID 站字段分流（`book_no` ≠ `book_id` 时 `detailUrl` 放目录 API、`url` 放详情页、`bookDetail` 输出 `chapterListUrl`），修复 App 真机 chapterList 400
+- `SKILL.md` 两处挂载：references 列表增加强制读取；fail-closed 第 6 步增加二改门要求（清代理、bookWorld 单验、字段干净检查）
+
 ## 2026-08-12（九五小说 95txt 书源）
 - 新书源：`九五小说`（https://www.95txt.com/，全本站）：
   - 站方**已关闭搜索**（/search/ 返回"管理员已关闭此功能"），searchBook 降级为都市分类浏览（/fenlei/5/1/，list=`div.item`）
