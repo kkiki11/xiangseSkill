@@ -15,9 +15,18 @@
 
 ## 1. 音频源（audio）
 
-### 1.1 播放返回范式（最高优先级）
+### 1.1 播放返回范式：按「章节 URL 是直链还是页面」二分（最高优先级）
 
-搜索直达直链类音乐源，`chapterContent` 必须返回 **复数 `urls`**：
+音频源的返回形态**不唯一**，取决于 `chapterList` 给的 URL 是什么。选错形态 = 必「无内容」。先判场景，再选形态：
+
+| 场景 | `chapterList.url` 是什么 | `chapterContent` 返回形态 | 取值来源 |
+|---|---|---|---|
+| **S1 搜索直达直链** | 音频直链本身（mp3/m4a，或 302 到音频的地址） | `JSParser` 返回 `JSON.stringify({'urls': params.responseUrl})` | `params.responseUrl`（就是那条直链） |
+| **S2 页面内提取** | 章节页 / 播放页 HTML 地址 | `content` 返回**裸音频地址字符串**（不是 JSON） | `@js:` 从响应 HTML 里正则提取 |
+
+**判据**：`chapterList` 的 `url` 字段看后缀。是 `.mp3/.m4a` → S1；是 `.html` 或 `/player/xxx/` 这类页面 → S2。
+
+#### S1：搜索直达直链 → `{'urls': params.responseUrl}`
 
 ```json
 "chapterContent": {
@@ -30,18 +39,41 @@
 }
 ```
 
-两个决定性要点（用错任一都会「无内容」）：
+要点：键名复数 `urls`；取值 `params.responseUrl`（App 自动提供的当前实际请求 URL），稳妥写法 `params.responseUrl || params.queryInfo.url`。
+前提：`chapterList` 的 url 真的是音频直链，把歌曲页 `link` 当 url 会失败。
 
-1. **键名是复数 `urls`**，不是 `url`，不是裸地址。
-2. **取值用 `params.responseUrl`**（App 自动提供的当前实际请求 URL），不是 `params.queryInfo.url`。稳妥写法：
-   ```js
-   var u = params.responseUrl || params.queryInfo.url || '';
-   return JSON.stringify({'urls': u});
-   ```
+#### S2：页面内提取 → `content` 裸地址（2026-12-13 真机实测）
 
-**前提**：`chapterList` 的章节 `url` 必须是可直接下载的音频直链（mp3/m4a，或会 302 到真实音频的地址）。把歌曲页 `link` 当 `url` 会失败。
+`chapterList.url` 是章节页/播放页时，**不能用 `{'urls': ...}`**，必须让 `content` 直接是音频地址字符串：
 
-**已验证失败的返回形态（勿再用）**：裸 url、`{'url':...}`、`{'response':...}`、`{'content':...}`、`requestJavascript` 返回 `{'response':...}`。
+```json
+"chapterContent": {
+  "validConfig": "",
+  "actionID": "chapterContent",
+  "host": "https://m.tingshuwang.cc",
+  "parserID": "DOM",
+  "responseFormatType": "",
+  "requestInfo": "@js:\nvar h=(config.host||'').replace(/\\/$/,'');\nvar u=String(result||(params&&params.queryInfo&&(params.queryInfo.url||params.queryInfo.detailUrl))||'').trim();\nif(!u)return '';\nif(u.indexOf('//')===0)u='https:'+u;\nelse if(u.indexOf('http')!==0)u=h+(u.charAt(0)==='/'?u:'/'+u);\nreturn {'url':u,'httpHeaders':config.httpHeaders};",
+  "content": "@js:\nvar s=String(result||'');\nvar m=s.match(/videourl:'([^']+)'/i)||s.match(/videourl:\"([^\"]+)\"/i);\nvar u=m?m[1]:'';\nif(!u){var pm=s.match(/https?:\\/\\/[^\\s\"'<>]+\\.(?:m4a|mp3|m3u8)[^\\s\"'<>]*/);if(pm)u=pm[0];}\nif(!u)return '';\nif(u.indexOf('//')===0)u='https:'+u;\nelse if(u.indexOf('http')!==0)u=String(config.host||'').replace(/\\/$/,'')+(u.charAt(0)==='/'?u:'/'+u);\nreturn u;"
+}
+```
+
+三个必要条件：
+1. **`responseFormatType` 留空**（`""`）—— 否则 `result` 是 TFHpple DOM，`String(result)` 拿不到 HTML，正则提不出东西；
+2. **`content` 返回裸地址**，不要包 `{'urls':...}`；
+3. **`requestInfo` 必须补全绝对 URL** —— 章节页的相对路径 `/book/xxx/103652.html` 不补 host 会请求失败（`http=0`）。
+
+**同源双形态对照实测（听书网 m.tingshuwang.cc / Hi歌曲音乐网 higequ.com，2026-12-13 App 真机）**：
+
+| 形态 | 写法 | 结果 |
+|---|---|---|
+| A | `JSParser` 返回 `{"urls":"https://...m4a"}` | ❌ **两个源都不出声** |
+| B | `content` 返回裸地址 `https://...m4a` | ✅ **两个源都能正常播放** |
+
+提取逻辑完全相同（A/B 只有最后一行 `return` 不同），差别只在返回形态。**S2 场景一律用 B。**
+
+**已验证失败的返回形态（S1 场景）**：裸 url、`{'url':...}`、`{'response':...}`、`{'content':...}`、`requestJavascript` 返回 `{'response':...}`。
+**注意**：S2 场景的「裸 url」是**唯一正确形态**，与 S1 的禁忌不冲突 —— 因为 S1 的播放器读 `urls` 键，S2 的播放器读 content 原值。两套机制并存，按场景选。
 
 ### 1.2 音频 URL 的 6 种存在形态与提取方式
 
@@ -326,7 +358,9 @@ if (data && Array.isArray(data.page_url)) { urls = data.page_url; }
 | Hi歌曲音乐网 higequ.com | audio | searchBook 正则原写法命中 0 条（属性间多行空白）；修正后命中 10 条（晴天/发如雪/青花瓷/夜曲/稻香） | 已修正并重打包 |
 | Hi歌曲音乐网 higequ.com | audio | chapterContent 原正则 `let code="..."` 失效（站点改 `encodedUrl="b64"`）；修正后解出酷我 mp3 直链 | 已改兼容三形态 |
 | 听书网 tingshuwang.cc | audio | searchBook list_len=0 | JSParser 不执行，需真机验 |
-| 音乐搜索器 music.itzo.cn（QQ/网易云） | audio | requestInfo 走 POST + JSParser 造列表，validator 无法执行 | 需真机验 |
+| 听书网 tingshuwang.cc | audio | 搜索 2 / 详情 / 目录 929 章 pass；content 用 A 形态（urls）真机**不出声**，B 形态（裸地址）真机**正常播放** | S2 场景定稿为 B |
+| Hi歌曲音乐网 higequ.com | audio | 搜索 10 / 播放页解出酷我 mp3；A 形态真机**不出声**，B 形态真机**正常播放** | S2 场景定稿为 B |
+| 音乐搜索器 music.itzo.cn（QQ/网易云） | audio | requestInfo 走 POST + JSParser 造列表；**站点已下线**（SSL EOF / RemoteDisconnected） | 作废 |
 
 **higequ 实测数据（可直接作为调试样本）**：
 

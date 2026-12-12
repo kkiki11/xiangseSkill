@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-12-13（音频返回形态二分：A 失败 / B 成功，真机定论）
+- `media-source-patterns.md` §1.1 重写：音频返回形态按场景二分，不再单一结论
+  - **S1 搜索直达直链**（chapterList.url 本身就是 mp3/m4a）→ `JSParser` 返回 `JSON.stringify({'urls': params.responseUrl})`
+  - **S2 页面内提取**（chapterList.url 是章节页/播放页 HTML）→ `content` 返回**裸音频地址字符串**
+  - 判据：chapterList.url 的后缀。`.mp3/.m4a` 走 S1；`.html` 或 `/player/xxx/` 走 S2
+  - S2 三个必要条件：`responseFormatType` 留空、`content` 返回裸地址、`requestInfo` 补全绝对 URL（相对路径不补 host 会 http=0）
+- 真机实测结论（App 2.56.1，2026-12-13）：听书网 m.tingshuwang.cc 与 Hi歌曲音乐网 higequ.com，提取逻辑完全相同，仅返回形态不同
+  - **A 形态（`{'urls': 地址}`）→ 两个源均不出声**
+  - **B 形态（`content` 裸地址）→ 两个源均正常播放**
+- 修正之前的文档结论：原「裸 url 是失败史」只成立于 S1 场景；S2 场景裸 url 是唯一正确形态，两套机制并存
+- 实测记录表补两行真机结论；music.itzo 标注站点已下线（SSL EOF / RemoteDisconnected）作废
+- 交付 `tingshu-B.xbs` / `higequ-B.xbs`（B 形态，真机可播）；A 形态留档说明失败
+
 ## 2026-12-13（媒体源实测回填：正则失效点 + 打包绕行）
 - `jsparser-templates.md` 新增 §9 正则三个高频失效点、§10 媒体源打包与校验绕行
   - §9.1 属性间多行空白导致单空格正则命中 0（higequ 实例：`<div\n class="result-item"\n data-rid=`），给出 `[^>]*` 与不依赖属性顺序两种写法
