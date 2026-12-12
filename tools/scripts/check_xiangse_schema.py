@@ -19,6 +19,19 @@ REQUIRED_TOP_FIELDS = [
 ]
 
 ACTION_KEYS = ["searchBook", "bookDetail", "chapterList", "chapterContent"]
+# 值为空字符串时 App 可能当作「具体字符串值」而非「未设置」。
+# 2026-12-13 真机对照（书旗 V1/V2/V3）结论：删除不崩溃，但保留空字段体验更好，
+# 因此这里只报 warning，不阻断交付。详见 references/app-acceptance-pitfalls.md §4.5。
+EMPTY_STRING_RISK_FIELDS = (
+    "validConfig",
+    "password",
+    "desc",
+    "httpHeaders",
+    "nextPageUrl",
+    "lastChapterTitle",
+    "status",
+)
+
 REQUIRED_ACTION_FIELDS = ["actionID", "parserID", "requestInfo", "responseFormatType"]
 
 FORBIDDEN_TOP_KEYS = {
@@ -45,7 +58,6 @@ ALLOWED_RESPONSE_FORMAT_TYPES = {
     "json",
     "base64str",
     "data",
-    "filePath",
 }
 
 ALLOWED_SOURCE_TYPES = {"text"}
@@ -154,10 +166,18 @@ def _check_one_source(
     warnings: list[str],
     *,
     strict_requestinfo: bool,
+    skip_empty_string: bool = False,
 ) -> None:
     for bad in FORBIDDEN_TOP_KEYS:
         if bad in src:
             errors.append(f"[{name}] 命中非香色顶层字段: {bad}")
+
+    if not skip_empty_string:
+        for key in EMPTY_STRING_RISK_FIELDS:
+            if key in src and src[key] == "":
+                warnings.append(
+                    f'[{name}] 顶层 {key} 为空字符串；建议整键删除（App 视 "" 为具体值）'
+                )
 
     for req in REQUIRED_TOP_FIELDS:
         if req not in src:
@@ -201,6 +221,20 @@ def _check_one_source(
         if not isinstance(obj, dict):
             errors.append(f"[{name}] 动作 {action} 不是对象")
             continue
+        if not skip_empty_string:
+            for key in EMPTY_STRING_RISK_FIELDS:
+                if key not in obj:
+                    continue
+                value = obj[key]
+                if value == "":
+                    warnings.append(
+                        f'[{name}] {action}.{key} 为空字符串；App 可能把 "" 当作具体字符串值。'
+                        f'本项目实测删除不崩溃但体验略逊，建议保留；若要精简请删除后真机复验'
+                    )
+                elif key == "httpHeaders" and isinstance(value, dict) and not value:
+                    warnings.append(
+                        f'[{name}] {action}.httpHeaders 为空对象；无证据支撑的请求头应整键删除'
+                    )
         for req in REQUIRED_ACTION_FIELDS:
             if req not in obj:
                 errors.append(f"[{name}] 动作 {action} 缺少字段: {req}")
@@ -289,6 +323,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Check whether a source JSON matches xiangse schema.")
     parser.add_argument("input", help="Path to source JSON")
     parser.add_argument(
+        "--ignore-empty-string",
+        action="store_true",
+        help="Skip empty-string lint (validConfig/password/desc/httpHeaders/nextPageUrl).",
+    )
+    parser.add_argument(
         "--strict-requestinfo",
         action="store_true",
         help="Treat method:/data:/headers: in requestInfo as errors (default warns only).",
@@ -307,6 +346,7 @@ def main() -> int:
         return 2
 
     errors: list[str] = []
+    skip_empty_string = bool(args.ignore_empty_string)
     warnings: list[str] = []
     sources = _iter_sources(doc)
     if not sources:
@@ -323,6 +363,7 @@ def main() -> int:
                 errors,
                 warnings,
                 strict_requestinfo=args.strict_requestinfo,
+                skip_empty_string=skip_empty_string,
             )
 
     if warnings:

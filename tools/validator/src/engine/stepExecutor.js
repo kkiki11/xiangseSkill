@@ -105,6 +105,22 @@ function hasWebViewSignal(action, request) {
   return WEBVIEW_KEYS.some((k) => hasNonEmpty(action?.[k]) || hasNonEmpty(request?.[k]));
 }
 
+function computeFieldHits(list, fields, totalNodes) {
+  const hits = {};
+  const nodes = Number(totalNodes) > 0 ? Number(totalNodes) : list.length;
+  for (const field of fields) {
+    let count = 0;
+    for (const row of list) {
+      if (hasNonEmpty(row?.[field])) {
+        count += 1;
+      }
+    }
+    hits[field] = count;
+  }
+  // parsed < nodes 表示只解析了前 N 条做抽样，此时不能用「命中率」下结论
+  return { hits, total: nodes, parsed: list.length, sampled: list.length < nodes };
+}
+
 function resolveRuntimeEngine(input, action, request) {
   const preferred = String(input?.engine || "auto").toLowerCase();
   if (preferred === "http" || preferred === "webview") {
@@ -316,7 +332,8 @@ async function parseResponsePage({ body, responseUrl, responseType, action, sour
       );
     }
 
-    return { list, item, listLengthOnlyDebug, nextPageUrl, parseError };
+    const fh = computeFieldHits(list, fields, listLengthOnlyDebug);
+    return { list, item, listLengthOnlyDebug, nextPageUrl, parseError, fieldHits: fh.hits, fieldHitsTotal: fh.total, fieldHitsParsed: fh.parsed, fieldHitsSampled: fh.sampled };
   }
 
   const document = createDom(body || "");
@@ -363,7 +380,8 @@ async function parseResponsePage({ body, responseUrl, responseType, action, sour
     );
   }
 
-  return { list, item, listLengthOnlyDebug, nextPageUrl };
+  const fh = computeFieldHits(list, fields, listLengthOnlyDebug);
+  return { list, item, listLengthOnlyDebug, nextPageUrl, fieldHits: fh.hits, fieldHitsTotal: fh.total, fieldHitsParsed: fh.parsed, fieldHitsSampled: fh.sampled };
 }
 
 function mergePagedResults(accumulator, page) {
@@ -378,6 +396,14 @@ function mergePagedResults(accumulator, page) {
     accumulator.list.push(...page.parsed.list);
     accumulator.hasList = true;
     accumulator.listLengthOnlyDebug += page.parsed.listLengthOnlyDebug;
+    const pageHits = page.parsed.fieldHits || {};
+    accumulator.fieldHits = accumulator.fieldHits || {};
+    for (const [key, value] of Object.entries(pageHits)) {
+      accumulator.fieldHits[key] = (accumulator.fieldHits[key] || 0) + Number(value || 0);
+    }
+    accumulator.fieldHitsTotal = (accumulator.fieldHitsTotal || 0) + Number(page.parsed.fieldHitsTotal || 0);
+    accumulator.fieldHitsParsed = (accumulator.fieldHitsParsed || 0) + Number(page.parsed.fieldHitsParsed || 0);
+    accumulator.fieldHitsSampled = Boolean(accumulator.fieldHitsSampled || page.parsed.fieldHitsSampled);
   } else if (Object.keys(page.parsed.item).length > 0) {
     accumulator.item = accumulator.item || {};
     for (const [key, value] of Object.entries(page.parsed.item)) {
@@ -424,6 +450,7 @@ export async function executeStep(input) {
 
   const firstPage = await fetchStepPage(request, input);
   let body = firstPage.body;
+  if (process.env.XBS_DEBUG) console.error('[DEBUG]', input.step, 'bodyHead', String(body).slice(0,400).replace(/\n/g,' '));
   let responseUrl = firstPage.responseUrl;
   let status = firstPage.status;
   let blockedReason = firstPage.blockedReason || "";
@@ -513,7 +540,11 @@ export async function executeStep(input) {
     item: {},
     hasList: false,
     hasItem: false,
-    listLengthOnlyDebug: 0
+    listLengthOnlyDebug: 0,
+    fieldHits: {},
+    fieldHitsTotal: 0,
+    fieldHitsParsed: 0,
+    fieldHitsSampled: false
   };
   mergePagedResults(accumulator, {
     page: 1,
@@ -617,7 +648,11 @@ export async function executeStep(input) {
     parseResult: {
       listLengthOnlyDebug,
       list,
-      item
+      item,
+      fieldHits: accumulator.hasList ? accumulator.fieldHits : firstParsed.fieldHits || {},
+      fieldHitsTotal: accumulator.hasList ? accumulator.fieldHitsTotal : firstParsed.fieldHitsTotal || 0,
+      fieldHitsParsed: accumulator.hasList ? accumulator.fieldHitsParsed : firstParsed.fieldHitsParsed || 0,
+      fieldHitsSampled: accumulator.hasList ? accumulator.fieldHitsSampled : Boolean(firstParsed.fieldHitsSampled)
     },
     fieldDiagnostics: issues,
     elapsedMs

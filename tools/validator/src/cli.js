@@ -3,6 +3,7 @@ import path from "node:path";
 import process from "node:process";
 import { normalizeFixturesInput } from "./services/fixtureService.js";
 import { runFullValidation } from "./services/validationService.js";
+import { probeSearchDifferential } from "./services/searchProbe.js";
 
 function parseArgs(argv) {
   const args = { _: [] };
@@ -78,7 +79,15 @@ function toInt(value, fallback) {
 }
 
 function usage() {
-  return `xiangse-validator CLI\n\nUsage:\n  node src/cli.js run --input <source.json> [--source-key <name>] [--mode live|fixture] [--engine auto|http|webview] [--webview-timeout 25] [--keyword 都市] [--page-index 1] [--offset 0] [--book-index 0] [--chapter-index 0] [--min-content-length 50] [--fixtures <dir|json|map-json-string>] [--output <report.json>]\n`;
+  return `xiangse-validator CLI
+
+Usage:
+  node src/cli.js run --input <source.json> [--source-key <name>] [--mode live|fixture] [--engine auto|http|webview] [--webview-timeout 25] [--keyword 都市] [--page-index 1] [--offset 0] [--book-index 0] [--chapter-index 0] [--min-content-length 50] [--fixtures <dir|json|map-json-string>] [--output <report.json>]
+
+  node src/cli.js probe-search --input <source.json> [--source-key <name>] --keyword-a <kw> --keyword-b <kw> [--mode live|fixture] [--engine auto|http|webview] [--webview-timeout 25] [--page-index 1] [--parse-limit 20] [--output <report.json>]
+      假搜索差分检测：A/B 两个关键词 + 一个随机不存在书名三组请求交叉比对
+      verdict: ok | inconclusive | suspicious | keyword_absent | static_response | fake_search
+`;
 }
 
 async function main() {
@@ -90,7 +99,7 @@ async function main() {
     return;
   }
 
-  if (command !== "run") {
+  if (command !== "run" && command !== "probe-search") {
     throw new Error(`Unsupported command: ${command}`);
   }
 
@@ -118,6 +127,47 @@ async function main() {
   }
 
   const fixturesState = normalizeFixturesInput(args.fixtures ? String(args.fixtures) : "");
+
+  if (command === "probe-search") {
+    const probe = await probeSearchDifferential({
+      source,
+      sourceKey,
+      keywordA: String(args["keyword-a"] || ""),
+      keywordB: String(args["keyword-b"] || ""),
+      pageIndex: toInt(args["page-index"], 1),
+      parseLimit: toInt(args["parse-limit"], 20),
+      mode,
+      engine,
+      fixturesState,
+      webViewTimeoutSeconds: toInt(args["webview-timeout"], 25)
+    });
+
+    const probeOutput = {
+      ok: probe.verdict === "ok" || probe.verdict === "inconclusive",
+      input: inputPath,
+      sourceKey,
+      mode,
+      engine,
+      verdict: probe.verdict,
+      severity: probe.severity,
+      findings: probe.findings,
+      summary: probe.summary,
+      probes: probe.probes
+    };
+
+    const probeText = JSON.stringify(probeOutput, null, 2);
+    if (args.output) {
+      const outPath = path.resolve(String(args.output));
+      fs.mkdirSync(path.dirname(outPath), { recursive: true });
+      fs.writeFileSync(outPath, probeText, "utf8");
+    }
+
+    process.stdout.write(`${probeText}\n`);
+    if (probe.severity === "error") {
+      process.exitCode = 1;
+    }
+    return;
+  }
 
   const result = await runFullValidation({
     source,

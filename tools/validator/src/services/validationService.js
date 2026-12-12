@@ -1,5 +1,11 @@
 import { executeStep } from "../engine/stepExecutor.js";
 import { canResolveAgainstHost } from "../utils/url.js";
+import {
+  applyAppKernelSearch,
+  applyAppKernelDetail,
+  applyAppKernelChapterList,
+  applyAppKernelContent
+} from "./appKernelCriteria.js";
 
 function defaultConfig(input = {}) {
   return {
@@ -76,6 +82,60 @@ function firstNonEmpty(item, keys) {
   return "";
 }
 
+function applyFieldHitCoverage(result, options) {
+  const opts = options || {};
+  const hits = result.parseResult.fieldHits || {};
+  const list = result.parseResult.list || [];
+  const sampled = Boolean(result.parseResult.fieldHitsSampled);
+  const parsed = Number(result.parseResult.fieldHitsParsed) > 0
+    ? Number(result.parseResult.fieldHitsParsed)
+    : list.length;
+  const total = sampled ? parsed : (Number(result.parseResult.fieldHitsTotal) || list.length);
+  if (!total || Object.keys(hits).length === 0) {
+    return;
+  }
+  const ratio = typeof opts.ratio === "number" ? opts.ratio : 0.8;
+  const required = new Set(opts.required || []);
+  for (const [field, count] of Object.entries(hits)) {
+    const hitRatio = count / total;
+    if (count === 0) {
+      pushWarning(
+        result,
+        field,
+        `${result.step} field hit 0/${total}: field never resolved on any parsed list item`,
+        "selector may match the first item only, or the attribute name changed"
+      );
+      continue;
+    }
+    if (sampled) {
+      if (required.has(field) && count < total) {
+        pushWarning(
+          result,
+          field,
+          `${result.step} required field hit ${count}/${total} (sampled from ${result.parseResult.fieldHitsTotal} nodes): partial resolution`
+        );
+      }
+      continue;
+    }
+    if (hitRatio < ratio) {
+      pushWarning(
+        result,
+        field,
+        `${result.step} field hit ${count}/${total} (${Math.round(hitRatio * 100)}%), below ${Math.round(ratio * 100)}% threshold`,
+        "list items are structurally inconsistent; only the first item resolves"
+      );
+      continue;
+    }
+    if (required.has(field) && count < total) {
+      pushWarning(
+        result,
+        field,
+        `${result.step} required field hit ${count}/${total}: partial resolution, some items will be dropped by the app`
+      );
+    }
+  }
+}
+
 function applySearchCriteria(result) {
   const list = result.parseResult.list || [];
   if ((result.parseResult.listLengthOnlyDebug || 0) < 1) {
@@ -97,6 +157,10 @@ function applySearchCriteria(result) {
     if (!String(first[key] || "").trim()) {
       pushWarning(result, key, `searchBook optional field missing: ${key}`);
     }
+  });
+
+  applyFieldHitCoverage(result, {
+    required: ["bookName", "author", "detailUrl", "url", "title"]
   });
 
   finalizeSuccess(result);
@@ -148,6 +212,10 @@ function applyChapterListCriteria(result, sourceUrl) {
   } else if (!canResolveAgainstHost(sourceUrl, url)) {
     pushError(result, "url", "chapterList url cannot be resolved against source host", sourceUrl);
   }
+
+  applyFieldHitCoverage(result, {
+    required: ["title", "url", "detailUrl"]
+  });
 
   finalizeSuccess(result);
 }
@@ -249,7 +317,7 @@ export async function runFullValidation(input) {
         keyWord: cfg.keyword,
         pageIndex: cfg.pageIndex,
         offset: cfg.offset,
-        _parseLimit: Math.max(cfg.bookPickIndex + 2, 6)
+        _parseLimit: Math.max(cfg.bookPickIndex + 2, 20)
       },
       fixturesState: cfg.fixturesState
     });
@@ -257,6 +325,7 @@ export async function runFullValidation(input) {
     searchStep = makeStepFailure("searchBook", error?.message || "Unknown searchBook error", cfg.mode, cfg.engine);
   }
   applySearchCriteria(searchStep);
+  applyAppKernelSearch(searchStep, cfg.keyword, input.forbidBookkeys || []);
 
   const book = pickBookFromSearch(searchStep, cfg.bookPickIndex);
 
@@ -279,6 +348,7 @@ export async function runFullValidation(input) {
     bookDetailStep = makeStepFailure("bookDetail", error?.message || "Unknown bookDetail error", cfg.mode, cfg.engine);
   }
   applyBookDetailCriteria(bookDetailStep);
+  applyAppKernelDetail(bookDetailStep, book && (book.detailUrl || book.url));
 
   let chapterListStep;
   try {
@@ -300,6 +370,7 @@ export async function runFullValidation(input) {
     chapterListStep = makeStepFailure("chapterList", error?.message || "Unknown chapterList error", cfg.mode, cfg.engine);
   }
   applyChapterListCriteria(chapterListStep, sourceUrl);
+  applyAppKernelChapterList(chapterListStep);
 
   const chapter = pickChapterFromList(chapterListStep, cfg.chapterPickIndex);
 
@@ -322,6 +393,7 @@ export async function runFullValidation(input) {
     chapterContentStep = makeStepFailure("chapterContent", error?.message || "Unknown chapterContent error", cfg.mode, cfg.engine);
   }
   applyChapterContentCriteria(chapterContentStep, cfg.minContentLength || 50);
+  applyAppKernelContent(chapterContentStep);
 
   const report = {
     success:

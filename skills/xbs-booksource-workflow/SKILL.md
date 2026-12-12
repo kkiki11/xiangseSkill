@@ -121,6 +121,16 @@ Do not:
 - use `sourceRegex` with an unescaped dot (`.m3u8` also matches `lzm3u8.js`) or without a paired `JSParser`;
 - invent WebView, pagination, decryption, or URL transformations without captured evidence.
 
+### 3.5 Run the search differential probe (mandatory for new sources)
+
+Before trusting a search rule, prove the endpoint actually searches:
+
+```bash
+python3 tools/scripts/xbs_tool.py probe-search -i /abs/source.json --keyword-a <real term> --keyword-b <unrelated real term> --report /abs/probe.json
+```
+
+Use two semantically unrelated terms. `static_response` or `fake_search` means the endpoint must not be used as `searchBook.requestInfo`. Details in [references/test-request-response-gate.md](references/test-request-response-gate.md) §7.1.
+
 ### 4. Pass static gates
 
 Run schema and editor checks before any simulation or packaging:

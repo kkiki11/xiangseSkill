@@ -188,3 +188,99 @@ python3 tools/scripts/xbs_tool.py roundtrip -i /abs/source.json -p /abs/source.v
 - `need_input`：缺 URL/样本/书源文件
 
 **禁止**：bookWorld 未验证就报 `pass`；解析字段带污染（作者前缀、多余章节条目）就报 `pass`；GBK 站乱码还报 `pass`。
+
+## 7. 三项新增自动检查（2026-12-13）
+
+### 7.1 假搜索差分检测（`probe-search`）
+
+**为什么需要**：searchBook `list_len >= 1` 且 `bookName` 非空，只能证明「解析出了东西」，证明不了「真的在搜」。三类隐蔽故障会漏网：
+- 搜索页其实是首页静态排行（换关键词结果不变）
+- 端点回显查询词（搜什么都返回同一批）
+- 搜索没生效但恰好命中了同名条目
+
+**怎么用**（两个关键词必须不同，建议选语义完全不相干的两个词）：
+
+```bash
+python3 tools/scripts/xbs_tool.py probe-search \
+  -i /abs/source.json \
+  --keyword-a 谁与争锋 \
+  --keyword-b 都市修仙 \
+  --report /abs/probe.json
+```
+
+**原理**：三组请求交叉比对 —— A（真实词）、B（另一个真实词）、C（随机生成的不存在书名）。
+
+| verdict | severity | 含义 | 处理 |
+|---|---|---|---|
+| `ok` | info | 搜索真实生效 | 通过 |
+| `inconclusive` | warning | 两个词都没结果，无法判定 | 换关键词复测 |
+| `keyword_absent` | warning | 关键词没出现在任何结果书名里 | 搜索可能没生效或匹配质量差；用书名关键词复测 |
+| `suspicious` | warning | A/B 首项与条数都相同 | 换更不相干的关键词复测 |
+| `static_response` | **error** | A/B/C 三次返回同样条数（静态页/首页排行） | **禁止**把该 requestInfo 作为 searchBook 规则 |
+| `fake_search` | **error** | 随机不存在书名被回显 | **禁止**把该 requestInfo 作为 searchBook 规则 |
+
+报告字段：`summary.overlapRatio`（A/B 书名 Jaccard 重合度）、`summary.sameLengthAcrossAll`、`probes.*.fieldHits`。
+
+**注意**：站点本身是弱匹配（如书旗搜「都市」返回不相关书）**不会**被判为假搜索——A/B 条数不同、书名集合不同即通过；只有「三次条数完全相同」或「随机词被回显」才判 error。
+
+### 7.2 列表子字段逐项命中表（`field_hits`）
+
+**为什么需要**：以前 live 报告只有 `list_len` 和**首条** sample_item。「首条好、第 2~N 条坏」完全看不见（实测：鸟鸟漫画搜索 10 条、bookName 全部为空，只看首条会发现不了）。
+
+**怎么看**：live 报告的 `steps.<step>.parse` 里有：
+
+```json
+{
+  "list_length": 10,
+  "field_hits": { "bookName": 10, "author": 10, "detailUrl": 10, "cat": 9 },
+  "field_hits_total": 10,
+  "field_hits_parsed": 10,
+  "field_hits_sampled": false
+}
+```
+
+- `field_hits_total` = 页面里匹配到的列表节点总数
+- `field_hits_parsed` = 实际解析的条数（searchBook 上限 20；chapterList 只抽样前若干条）
+- `field_hits_sampled` = true 表示只抽样解析过，**此时不按比例判命中率高低**，只判「必需字段是否全命中」
+- `field_hits` = 每个字段在已解析条目里的非空命中数
+
+**告警规则**（`searchBook` / `chapterList` 生效）：
+
+| 条件 | 级别 | 含义 |
+|---|---|---|
+| 某字段命中 0 | warning | 选择器只对首条生效，或属性名变了 |
+| 必需字段命中率 < 80%（非抽样） | warning | 列表项结构不一致，只有部分条目能解析 |
+| 必需字段命中 < 总数（抽样模式） | warning | 部分条目缺必需字段，App 会丢弃这些条目 |
+| `cat` 等可选字段缺失 | warning | 不阻断，但会少显示信息 |
+
+**必需字段**：`searchBook` = `bookName/author/detailUrl/url/title`；`chapterList` = `title/url/detailUrl`。
+
+**典型实测**：书旗 searchBook `bookName 10/10`、`author 10/10`、`detailUrl 10/10`、`cat 9/10`（1 条分类缺失）；同时内核报 `9/10 items lack keyword "谁与争锋" and will be silently dropped in app` —— 这条只有逐项统计才看得见。
+
+### 7.3 空值 lint（`check_xiangse_schema.py`）
+
+**规则**：`validConfig` / `password` / `desc` / `httpHeaders` / `nextPageUrl` / `lastChapterTitle` / `status` 出现空字符串（或空对象 httpHeaders）时告警。
+
+**级别**：warning，**不阻断**。依据 2026-12-13 真机对照（书旗 V1/V2/V3）：删除空字段**不崩溃**，但 V1（保留）体验最好，所以默认建议保留。详见 [app-acceptance-pitfalls.md](app-acceptance-pitfalls.md) §4.5。
+
+```bash
+# 默认：报告空值
+python3 tools/scripts/check_xiangse_schema.py --strict-requestinfo /abs/source.json
+# → WARNING_COUNT: 6（书旗）
+
+# 关闭该 lint
+python3 tools/scripts/check_xiangse_schema.py --strict-requestinfo --ignore-empty-string /abs/source.json
+# → WARNING_COUNT: 0
+```
+
+### 7.4 三项能力的使用顺序
+
+```
+1. schema（含空值 lint）        → 结构合法性
+2. check-editor                 → 编辑器保存兼容
+3. probe-search                 → 搜索是否真的在搜（**新增，searchBook 之后立刻做**）
+4. simulate-live（看 field_hits）→ 四步链 + 逐项命中（**新增，必看 field_hits 而非只看 list_len**）
+5. package + roundtrip          → 产物一致
+6. 官方 App 真机                 → 最终验收
+```
+

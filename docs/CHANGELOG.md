@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-12-13（三项自动检查：假搜索差分 / 子字段逐项命中 / 空值 lint）
+- **新增 `probe-search` 子命令**（`xbs_tool.py` + `validator/src/services/searchProbe.js` + `cli.js`）
+  - 三组请求交叉比对：真实词 A / 无关真实词 B / 随机不存在书名 C
+  - verdict：`ok` / `inconclusive` / `keyword_absent` / `suspicious` / `static_response`(error) / `fake_search`(error)
+  - 判定依据：C 回显随机书名 → fake_search；A/B/C 三次条数完全相同 → static_response；A/B 书名 Jaccard 重合度 + 条数相同 → static_response
+  - 弱匹配站点（书旗搜「都市」返回不相关书）不误判：A/B 条数与书名集合不同即通过
+- **live 报告新增 `field_hits` 逐项命中表**（`stepExecutor.js` + `validationService.js` + `xbs_tool.py`）
+  - `field_hits` / `field_hits_total`（DOM 节点总数）/ `field_hits_parsed`（实际解析条数）/ `field_hits_sampled`（是否抽样）
+  - 抽样模式不按比例判命中高低，只判必需字段是否全命中，避免 chapterList 2010 节点抽样 10 条被误判
+  - 告警：字段命中 0 / 必需字段命中率 < 80% / 抽样模式必需字段部分缺失
+  - searchBook 解析上限 6 → 20，覆盖全部搜索结果
+  - 实测暴露：书旗 searchBook `cat 9/10`，内核报 `9/10 items lack keyword ... will be silently dropped in app`
+- **新增空值 lint**（`check_xiangse_schema.py`）
+  - 检查 `validConfig`/`password`/`desc`/`httpHeaders`/`nextPageUrl`/`lastChapterTitle`/`status` 的空字符串与空 httpHeaders
+  - 级别 warning 不阻断（依据真机对照：删除不崩溃但保留更好），可用 `--ignore-empty-string` 关闭
+- `SKILL.md` 新增 §3.5「search differential probe」为新源必经步骤；`test-request-response-gate.md` 新增 §7 三项能力说明与使用顺序
+
 ## 2026-12-13（空字段省略 vs 保留空串：真机对照实验结论）
 - `app-acceptance-pitfalls.md` 新增 §4.5「空字段省略 vs 保留空串」与 §4.6「删除字段的二分定位法」
   - 实验：书旗小说㉘ 5 版对照（V1 基准 / V2 全删空字段 / V3 全删+时间戳 "0" / V4 只删 validConfig / V5 只删 nextPageUrl）

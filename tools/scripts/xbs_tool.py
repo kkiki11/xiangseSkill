@@ -431,6 +431,10 @@ def _summarize_step(step_name: str, step_data: dict[str, Any]) -> dict[str, Any]
             "list_length": parse_result.get("listLengthOnlyDebug", 0),
             "sample_item_keys": sorted(sample_item.keys()),
             "sample_item": sample_item,
+            "field_hits": parse_result.get("fieldHits", {}) or {},
+            "field_hits_total": parse_result.get("fieldHitsTotal", 0) or 0,
+            "field_hits_parsed": parse_result.get("fieldHitsParsed", 0) or 0,
+            "field_hits_sampled": bool(parse_result.get("fieldHitsSampled", False)),
         },
         "webview_applied_keys": request_debug.get("webviewAppliedKeys", []),
         "webview_trace": request_debug.get("webviewTrace", []),
@@ -1252,6 +1256,198 @@ def _command_simulate_fixture(args: argparse.Namespace) -> None:
     _run_simulate(args, mode="fixture")
 
 
+def _run_probe_search_cli(
+    *,
+    input_json: Path,
+    mode: str,
+    engine: str,
+    webview_timeout: int,
+    keyword_a: str,
+    keyword_b: str,
+    page_index: int,
+    parse_limit: int,
+    source_key: str,
+    fixtures: str,
+    output_json: Path,
+) -> dict[str, Any]:
+    repo_root = _repo_root()
+    validator_root, validator_cli, node_bin = _ensure_validator_runtime(repo_root)
+
+    cmd = [
+        node_bin,
+        str(validator_cli),
+        "probe-search",
+        "--input",
+        str(input_json),
+        "--mode",
+        mode,
+        "--engine",
+        engine,
+        "--webview-timeout",
+        str(webview_timeout),
+        "--keyword-a",
+        keyword_a,
+        "--keyword-b",
+        keyword_b,
+        "--page-index",
+        str(page_index),
+        "--parse-limit",
+        str(parse_limit),
+        "--output",
+        str(output_json),
+    ]
+    if source_key:
+        cmd.extend(["--source-key", source_key])
+    if mode == "fixture" and fixtures:
+        fixture_path = Path(fixtures).expanduser()
+        if not fixture_path.is_absolute():
+            fixture_path = (repo_root / fixture_path).resolve()
+        cmd.extend(["--fixtures", str(fixture_path)])
+
+    output_json.unlink(missing_ok=True)
+    completed = subprocess.run(
+        cmd,
+        cwd=str(validator_root),
+        capture_output=True,
+        text=True,
+    )
+    if completed.returncode not in {0, 1, 2}:
+        err_text = completed.stderr.strip() or completed.stdout.strip()
+        raise RuntimeError(
+            "probe-search CLI failed. "
+            f"command={' '.join(cmd)}; details={err_text or 'no output'}"
+        )
+
+    if not output_json.exists():
+        err_text = completed.stderr.strip() or completed.stdout.strip()
+        raise RuntimeError(
+            "probe-search CLI completed without a generated output report. "
+            f"exit_code={completed.returncode}; details={err_text or 'no output'}"
+        )
+
+    try:
+        with output_json.open("r", encoding="utf-8") as f:
+            payload = json.load(f)
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"probe-search output report is invalid: {output_json}: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise RuntimeError(f"probe-search output must be a JSON object: {output_json}")
+    payload["_runtime"] = {
+        "node_bin": node_bin,
+        "validator_root": str(validator_root),
+        "validator_cli": str(validator_cli),
+        "command": cmd,
+        "returncode": completed.returncode,
+    }
+    return payload
+
+
+def _print_probe_summary(result: dict[str, Any]) -> None:
+    probe = result.get("probe") or {}
+    verdict = probe.get("verdict") or "unknown"
+    severity = probe.get("severity") or "unknown"
+    summary = probe.get("summary") or {}
+    print("")
+    print("=" * 60)
+    print("SEARCH DIFFERENTIAL PROBE")
+    print("=" * 60)
+    print(f"VERDICT: {verdict}   SEVERITY: {severity}")
+    print(f"keyword A      : {result.get('keyword_a')}  -> {summary.get('listLengthA')} 条, 首项「{summary.get('firstBookNameA')}」")
+    print(f"keyword B      : {result.get('keyword_b')}  -> {summary.get('listLengthB')} 条, 首项「{summary.get('firstBookNameB')}」")
+    print(f"absent title   : {summary.get('listLengthAbsent')} 条  (回显={summary.get('absentTitleEchoed')})")
+    print(f"keyword in A   : {summary.get('keywordInResultsA')}")
+    print(f"same name set  : {summary.get('sameNameSet')}   same first item: {summary.get('sameFirstItem')}   same length: {summary.get('sameLength')}")
+    findings = probe.get("findings") or []
+    if findings:
+        print("-" * 60)
+        for item in findings:
+            print(f"  [{item.get('code')}] {item.get('message')}")
+    else:
+        print("  no findings")
+    if result.get("probe_error"):
+        print(f"  ERROR: {result['probe_error']}")
+    print("=" * 60)
+
+
+def _command_probe_search(args: argparse.Namespace) -> None:
+    input_path = Path(args.input).resolve()
+    if not input_path.exists():
+        raise FileNotFoundError(f"input file not found: {input_path}")
+
+    keyword_a = str(args.keyword_a or "").strip()
+    keyword_b = str(args.keyword_b or "").strip()
+    if not keyword_a or not keyword_b:
+        raise ValueError("probe-search requires --keyword-a and --keyword-b")
+    if keyword_a == keyword_b:
+        raise ValueError("--keyword-a and --keyword-b must differ")
+
+    mode = str(args.mode or "live").strip().lower()
+    if mode not in {"live", "fixture"}:
+        raise ValueError(f"invalid --mode: {mode}")
+    engine = str(args.engine or "auto").strip().lower()
+    if engine not in {"auto", "http", "webview"}:
+        raise ValueError(f"invalid --engine: {engine}")
+    if mode == "fixture" and not str(args.fixtures or "").strip():
+        raise ValueError("probe-search --mode fixture requires --fixtures")
+
+    report_path = Path(args.report).resolve() if args.report else None
+
+    with tempfile.TemporaryDirectory(prefix="xbs_probe_") as td:
+        temp_dir = Path(td)
+        prep = _prepare_import_fixed_json(
+            input_path=input_path,
+            temp_dir=temp_dir,
+            default_weight=str(args.default_weight),
+        )
+        fixed_json = prep["fixed_json"]
+        schema_result = _evaluate_schema(
+            fixed_json,
+            strict_requestinfo=args.strict_requestinfo,
+        )
+
+        probe_payload: dict[str, Any] | None = None
+        probe_error = ""
+        if schema_result.get("status") == "PASS":
+            validator_report = temp_dir / "probe.report.json"
+            try:
+                probe_payload = _run_probe_search_cli(
+                    input_json=fixed_json,
+                    mode=mode,
+                    engine=engine,
+                    webview_timeout=int(args.webview_timeout),
+                    keyword_a=keyword_a,
+                    keyword_b=keyword_b,
+                    page_index=int(args.page_index),
+                    parse_limit=int(args.parse_limit),
+                    source_key=str(args.source_key or ""),
+                    fixtures=str(args.fixtures or "").strip(),
+                    output_json=validator_report,
+                )
+            except Exception as exc:
+                probe_error = str(exc)
+        else:
+            probe_error = "Skipped probe because schema_check failed"
+
+    result = {
+        "input": str(input_path),
+        "mode": mode,
+        "engine": engine,
+        "keyword_a": keyword_a,
+        "keyword_b": keyword_b,
+        "schema_check": schema_result,
+        "probe": probe_payload,
+        "probe_error": probe_error,
+    }
+
+    if report_path:
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        with report_path.open("w", encoding="utf-8") as f:
+            json.dump(result, f, ensure_ascii=False, indent=2)
+        print(f"REPORT: {report_path}")
+
+    _print_probe_summary(result)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Xiangse-only (StandarReader 2.56.1) helper for JSON <-> XBS conversion and validation."
@@ -1564,6 +1760,25 @@ def build_parser() -> argparse.ArgumentParser:
         help="optional JSON report output path",
     )
     p11.set_defaults(func=_command_simulate_fixture)
+
+    p12 = sub.add_parser(
+        "probe-search",
+        help="Differential probe to detect fake / static search endpoints",
+    )
+    p12.add_argument("-i", "--input", required=True, help="Input JSON path")
+    p12.add_argument("--keyword-a", required=True, help="First real search keyword")
+    p12.add_argument("--keyword-b", required=True, help="Second real search keyword (must differ)")
+    p12.add_argument("--report", help="Write probe report JSON to this path")
+    p12.add_argument("--mode", choices=["live", "fixture"], default="live")
+    p12.add_argument("--engine", choices=["auto", "http", "webview"], default="auto")
+    p12.add_argument("--webview-timeout", type=int, default=25)
+    p12.add_argument("--page-index", type=int, default=1)
+    p12.add_argument("--parse-limit", type=int, default=20)
+    p12.add_argument("--source-key", default="")
+    p12.add_argument("--fixtures", default="")
+    p12.add_argument("--default-weight", default="9999")
+    p12.add_argument("--strict-requestinfo", action="store_true")
+    p12.set_defaults(func=_command_probe_search)
 
     return parser
 
