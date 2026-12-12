@@ -248,6 +248,21 @@ function functionName(config, params, result) {
 
 ## 3. 漫画源（comic）
 
+### 3.0 漫画的两种返回形态等价（2026-12-13 真机双通）
+
+漫画与音频不同：漫画阅读器**同时接受**两种返回形态，A/B 任选其一即可，不存在音频那种「只有 B 能播」的限制。
+
+| 形态 | 写法 | 真机结果 |
+|---|---|---|
+| A | `content` 取 XPath 多图 + `JSParser` 包成 `{'urls': '图1\n图2', 'httpHeaders': {...}}` | ✅ 正常翻图 |
+| B | `content` 直接返回换行分隔的图片地址串（无 JSParser） | ✅ 正常翻图 |
+
+实测站：污漫天堂 wmtt5.com，44 图。A/B 两版装入 App，翻阅均正常。
+
+**选型建议**：
+- 站点图片 CDN **要 Referer/UA 才给图** → 选 A（`httpHeaders` 能随 `urls` 一起下发）
+- 站点图床**公开可直取**（实测 `img.nnpic.xyz` 无 Referer 也 200）→ 选 B（少一层 JSParser，validator 可验、排查成本低）
+
 ### 3.1 返回结构：多图 `urls` + httpHeaders
 
 ```js
@@ -377,14 +392,15 @@ if (data && Array.isArray(data.page_url)) { urls = data.page_url; }
 6. 相对地址一律 `@js` + `absUrl()` 补全
 7. 图片/音频 CDN 需要 `Referer` 时，`httpHeaders` 要在 `chapterContent` 里带上
 8. validator 对 `sourceType: video|audio|comic` 与 `JSParser` 会报 unsupported —— 这是自动化缺口，必须真机验收播放
-9. **打包必须 `--skip-schema-check`**：validator 的 schema 只认 `sourceType: "text"`，媒体源会报「sourceType 必须为枚举值 ['text']」
+9. **漫画 A/B 形态等价，音频只有裸地址能播**：漫画 `{'urls': ...}` 与裸换行串都可用；音频（S2 场景）必须裸地址，包 `urls` 会不出声
+10. **打包必须 `--skip-schema-check`**：validator 的 schema 只认 `sourceType: "text"`，媒体源会报「sourceType 必须为枚举值 ['text']」
 10. 媒体源的 `bookDetail` / `chapterList` 可以不写 `requestInfo`（JSParser 直接造列表），schema 报「缺少 requestInfo」不影响 App 运行
 
 ## 5. 已实测记录（本地 live 验证）
 
 | 源 | 类型 | 结果 | 结论 |
 |---|---|---|---|
-| 污漫天堂 wmtt5.com | comic | 搜索 10 / 详情 / 目录 20 章 pass；**B 形态四步 live 全 pass**，content 44 图 44 行；A 形态（JSParser）validator 无法执行 | 漫画定稿 B 形态 |
+| 污漫天堂 wmtt5.com | comic | 搜索 10 / 详情 / 目录 20 章 pass；B 形态四步 live 全 pass（44 图 44 行）；**A/B 两形态真机均正常翻图** | 双形态可用，图床公开时优先 B |
 | 搬运网 antbyw.com | comic | 搜索 30 / 目录 13 章 pass；content 空 | content 规则需补 |
 | X漫 xman6.com | comic | 搜索 10 / 目录 20 章 pass；详情缺 title | 需补 bookDetail.title |
 | 鸟鸟漫画 nnhanman9.com | comic | 搜索 10 条但 bookName 全空 → 关键词过滤后无结果 | bookName 选择器失效 |

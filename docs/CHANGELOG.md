@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-13（漫画 A/B 双形态真机双通，与音频形成对照）
+- `media-source-patterns.md` 新增 §3.0「漫画的两种返回形态等价」
+  - A 形态：`content` 取 XPath 多图 + `JSParser` 包成 `{'urls': '图1\n图2', 'httpHeaders': {...}}`
+  - B 形态：`content` 直接返回换行分隔图片串（无 JSParser）
+  - 实测污漫天堂 wmtt5.com（44 图）两版装入 App 翻阅均正常，与音频「只有 B 能播」形成明确对照
+  - 选型建议：图床要 Referer/UA 选 A（httpHeaders 随 urls 下发）；图床公开可直取选 B（少一层 JSParser，validator 可验）
+- §4 检查表补第 9 条：漫画 A/B 等价，音频 S2 场景必须裸地址
+- 实测记录表污漫天堂行更新为「A/B 双形态真机均正常翻图」
+
 ## 2026-12-13（漫画实测：多图必须换行分隔 + 搜索项必须补 author）
 - `media-source-patterns.md` 新增 §3.1.1 / §3.1.2
   - §3.1.1 XPath 多值在管道里已是**空格连接的字符串**，直接 join 会把 44 图连成一行；必须 `split(/[\\s\\u3000]+/)` 再 `join('\n')`。附判据「URL 数 = 换行数 + 1 且空格数为 0」
