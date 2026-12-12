@@ -1,26 +1,11 @@
 # xiangseSkill
 
-香色闺阁（StandarReader 2.56.1）书源开发资料仓库，也是「馒头阅读」兼容香色书源的规则基础。聚焦三件事：
+香色闺阁（StandarReader 2.56.1）书源开发资料仓库。聚焦三件事：
 - **AI + Skill 根据网站写书源**（网站 → JSON → 校验 → XBS → 导入 App）
 - 书源格式转换（JSON <-> XBS）
 - Codex 技能（skill）沉淀与实战规则维护
 
 注意：本仓仅服务香色闺阁 2.56.1，不承担安卓阅读/跨客户端兼容目标。
-
-## 馒头阅读：兼容香色书源的 iOS 阅读工具
-
-我们在做一款**兼容香色书源**的阅读工具「馒头阅读」，本仓整理的书源规则与内核分析就是它的兼容基础。有需要的朋友欢迎下载体验、支持一下！
-
-- 安装方式：提供 **自签 IPA**，可自行签名安装
-- 下载地址：<https://cloudmantoua.top/post/hongjian-mtsk>
-- QQ 交流群：**903993166**（扫码加入，反馈问题、交流书源）
-
-<img src="assets/mtsk-qq-group-qr.jpg" alt="馒头阅读 QQ 群二维码（群号 903993166）" width="280">
-
-## 视频与社群
-
-- B站视频：
-  [别再手写书源了！用 ChatGPT Codex 全自动转换香色闺阁书源（成功率90%）](https://www.bilibili.com/video/BV14JPrzxEd2/?share_source=copy_web&vd_source=13e2e41429e96311a744cc03ef2e7861)
 
 ## 目录说明
 
