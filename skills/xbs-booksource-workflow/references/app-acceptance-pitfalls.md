@@ -119,6 +119,52 @@ return t.replace(/"/g, '').replace(/[“”]/g, '').replace(/\s+/g, ' ').trim();
 2. 重打包，App 删除旧源后重新导入
 3. App 搜索不再报「主配置参数格式错误」即通过
 
+### 2.1 已验证批量修复案例（App 四步全通）
+
+**案例**：书旗小说（`https://www.shuqi.com`，31 个 bookWorld 分类、2010 章）
+
+**症状**：搜索和目录都拿不到，报「主配置参数格式错误 - 应该是双引号冲突，参数需为js对象格式」。
+
+**定位**：抓搜索页原文，简介容器 `p.book-newc` 内含**全角引号**：
+
+```
+李毅吧热帖：…三天被打七次，我也屹立不倒！“你看，我以前能保护你，现在也能保护你。”——左飞…
+```
+
+**两处并发缺陷**（缺一不可）：
+1. 文本字段写的是 `//p[@class='bookDesc' or @class='book-newc']` —— 返回**节点集**而非文本，App 序列化时取整节点文本，引号原样进入 JSON；
+2. 只滤半角 `"` 的写法对全角 `“ ”` 无效。
+
+**修复动作**（脚本批量，共 133 处字段）：
+
+```python
+QUOTE = r'["\u201c\u201d]'          # 半角 + 全角
+TAIL  = "||@js:var t=String(result||'');return t.replace(/" + QUOTE + r"/g,'').replace(/\s+/g,' ').trim();"
+
+# 文本字段：先补 /text()，再挂引号过滤
+# 已有 @js 管道的 author：在 return 表达式的值后追加 .replace(/["\u201c\u201d]/g,'')
+# URL 字段（detailUrl / url / cover）与需要 JS 变换的字段（CDN 拼链、Base64 解码）保持原样
+```
+
+覆盖范围：`searchBook.bookName/desc/cat`、`bookDetail.bookName/author/cat/desc`、31 个 bookWorld 分类的 `bookName/author/desc/cat`。
+
+**不动**：`searchBook.detailUrl`、`chapterList.url`（把 `?bid=&cid=` 转 CDN 直链）、`chapterContent.content`（Base64 解码）—— 这些管道承担必需的 JS 变换，改成纯 XPath 会直接断链。
+
+**验证结果**：
+
+```
+searchBook      pass   9 条
+bookDetail      pass   字段齐
+chapterList     pass   2010 章
+chapterContent  pass   正文完整
+```
+
+字段抽检：`desc` 原文 `“你看，我以前能保护你，现在也能保护你。”——左飞` → 修复后 `你看，我以前能保护你，现在也能保护你。——左飞`（引号清除，文本完整）。
+
+**App 真机结论**：搜索 / 详情 / 目录 / 正文四步全部正常，源可用。
+
+**副产物发现**：书旗搜索 API 是模糊匹配，搜「都市」返回的 9 本书名不含「都市」（谁与争锋 / 这一次我放你离开 / 领证当天他故意退号…），内核按 `keyWord` 过滤后显示「无结果」。这是站点搜索行为，非规则缺陷 —— 用书名关键词即可命中。validator 会给出 `no item's bookName/author contains keyword` 的 fail reason，此时判据是看 `list_len` 而非该条警告。
+
 ## 3. 问题三：`格式化后的数据为 nil，原始解析数据只剩 title/success/maxPage`
 
 ### 现象
